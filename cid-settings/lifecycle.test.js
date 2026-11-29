@@ -364,8 +364,16 @@ function checkResponsiveControls(width) {
     assert.equal(config.thresholds.oilPressure.low, 1.7);
     rejectSave = false;
     await tap('limit:default');
+    const intervals = [];
+    const cockpitText = app.cockpit.text;
+    app.cockpit.text = function(label, x, y, size, ...style) {
+        if (size === 44) intervals.push(label);
+        return cockpitText.call(this, label, x, y, size, ...style);
+    };
     await tap('tab:general');
+    app.cockpit.text = cockpitText;
     assert.equal(app.cockpit.page, 'general');
+    assert.deepStrictEqual(intervals.slice(-4), ['1 s', '10 s', '1.5 s', '20 s']);
     await knob(0, 0, 7);
     assert.equal(app.cockpit.focus, 'obd-coexistence');
     await knob(0, 1);

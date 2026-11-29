@@ -215,7 +215,7 @@ class Cockpit {
             if (selected) this.g.circle(left + cardW - 38, 352, 6, this.accent);
             this.text(i ? '错峰退让，兼容外接 OBD 换挡灯或扩展仪表' : '常规高频刷新，适合未接其他 OBD 外设', left + 32, 410, 22, C.sub);
             this.line(left + 32, 444, cardW - 64);
-            [i ? '3 s' : '1 s', i ? '25 s' : '10 s'].forEach((value, j) => {
+            (i ? ['1.5 s', '20 s'] : ['1 s', '10 s']).forEach((value, j) => {
                 const col = left + 32 + j * (cardW - 64) / 2;
                 this.text(value, col, 528, 44);
                 this.text(j ? '数据保留' : '采集间隔', col, 573, 22, C.sub);

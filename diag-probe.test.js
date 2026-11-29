@@ -510,22 +510,58 @@ async function liveHotSwitch() {
     h.probe.setCoexistence(true);
     assert.strictEqual(h.events.filter(e => e.event === 'coexistence_change').length, 1);
     h.advance(sendAt + 100); h.reply();
-    assert.deepStrictEqual(h.data.diagValues.iat, { value: 30, at: sendAt + 100, ttl: 25000 });
-    h.tick(sendAt + 2999);
+    assert.deepStrictEqual(h.data.diagValues.iat, { value: 30, at: sendAt + 100, ttl: 20000 });
+    h.tick(sendAt + 1529);
     assert.strictEqual(h.sends.length, 5, 'switching during a request applies the new success cadence');
-    h.tick(sendAt + 3000); h.reply();
-    h.advance(sendAt + 3100);
+    h.tick(sendAt + 1530); h.reply();
+    h.advance(sendAt + 1630);
     h.probe.setCoexistence(false);
     assert.strictEqual(h.last('coexistence_change').obdCoexistence, false);
-    h.tick(sendAt + 4099);
+    h.tick(sendAt + 2629);
     assert.strictEqual(h.sends.length, 6);
-    h.tick(sendAt + 4100); h.reply();
-    assert.strictEqual(h.sends[6].time, sendAt + 4100, 'switching back shortens the idle wait');
+    h.tick(sendAt + 2630); h.reply();
+    assert.strictEqual(h.sends[6].time, sendAt + 2630, 'switching back shortens the idle wait');
     h.probe.setVisible(false);
-    h.tick(sendAt + 14100);
+    h.tick(sendAt + 12630);
     assert.strictEqual(h.data.snapshot('road').iat, 30);
-    h.tick(sendAt + 14101);
+    h.tick(sendAt + 12631);
     assert.strictEqual(h.data.snapshot('road').iat, null, 'the next normal sample expires after 10 seconds');
+}
+
+async function liveWake() {
+    const h = await harness({ mode: 'live' });
+    const { probe } = h;
+    probe.setCoexistence(true);
+    assert.strictEqual(probe.nextDueInMs(), null, 'a hidden widget does not schedule a wake');
+    h.active();
+    assert.strictEqual(probe.nextDueInMs(), null, 'a request already due uses the regular tick');
+    h.tick(0);
+    assert.strictEqual(probe.nextDueInMs(1500), null, 'an in-flight request does not schedule a wake');
+    h.advance(100); h.reply();
+    assert.strictEqual(probe.nextDueInMs(1430), null);
+    assert.strictEqual(probe.nextDueInMs(1431), 99);
+    h.tick(1500);
+    assert.strictEqual(probe.nextDueInMs(), 30);
+    assert.strictEqual(probe.nextDueInMs(1529.5), 1);
+    assert.strictEqual(probe.nextDueInMs(1530), null);
+    assert.deepStrictEqual(h.sends.map(s => s.time), [0], 'querying the wake delay does not send a request');
+    h.tick(1530);
+    assert.deepStrictEqual(h.sends.map(s => s.time), [0, 1530]);
+    h.tick(5530);
+    assert.strictEqual(probe.nextDueInMs(6500), null, 'the drain extends past the retry gap');
+    assert.strictEqual(probe.nextDueInMs(7500), 30, 'wake at the end of the drain');
+    probe.setVisible(false);
+    assert.strictEqual(probe.nextDueInMs(7500), null);
+    probe.setVisible(true);
+    probe.stop();
+    assert.strictEqual(probe.nextDueInMs(7500), null);
+
+    const diagnostic = await harness();
+    diagnostic.active();
+    diagnostic.tick(0);
+    diagnostic.tick(60000);
+    diagnostic.reply();
+    assert.strictEqual(diagnostic.probe.nextDueInMs(62970), null, 'diagnostic phases use the regular tick');
 }
 
 async function liveCadence() {
@@ -548,12 +584,12 @@ async function liveCadence() {
     assert.strictEqual(h.data.diagValues.oilPressure.value, 2.5);
     assert.strictEqual(h.data.snapshot('road').boost, 0.78, 'boost comes from passive FES');
     assert.strictEqual(h.data.diagValues.boost, undefined);
-    h.tick(2999);
-    assert.strictEqual(h.sends.length, 1, 'the first ignition request uses normal cadence from startup');
+    h.tick(1529);
+    assert.strictEqual(h.sends.length, 1, 'the first ignition request uses coexistence cadence from startup');
 
-    let sendAt = 3000;
+    let sendAt = 1530;
     let previousDone = 160;
-    const gaps = [1370, 1890, 2410, 1630, 1370];
+    const gaps = [1090, 1270, 1510, 1190, 1090];
     for (let i = 0; i < gaps.length; i++) {
         const doneAt = sendAt + 3200;
         h.tick(sendAt);
@@ -576,34 +612,36 @@ async function liveCadence() {
     const slowOkAt = sendAt + 2900;
     h.advance(slowOkAt); h.reply();
     assert.strictEqual(h.last('live_sample').streak, 0);
-    assert.deepStrictEqual(h.data.diagValues.iat, { value: 30, at: slowOkAt, ttl: 25000 });
+    assert.deepStrictEqual(h.data.diagValues.iat, { value: 30, at: slowOkAt, ttl: 20000 });
     h.tick(slowOkAt + 199);
     assert.strictEqual(h.sends.length, gaps.length + 2, 'a slow OK still leaves 200 ms before the next send');
     h.tick(slowOkAt + 200);
     h.advance(slowOkAt + 3200); h.error('TAS_CONNECTION_ERROR');
     assert.strictEqual(h.last('live_sample').streak, 1);
-    h.tick(slowOkAt + 4569);
+    h.tick(slowOkAt + 4289);
     assert.strictEqual(h.sends.length, gaps.length + 3);
-    h.tick(slowOkAt + 4570); h.reply();
+    h.tick(slowOkAt + 4290);
+    assert.strictEqual(h.sends.length, gaps.length + 4);
+    h.reply();
 
     h.tick(370000);
     assert.deepStrictEqual(h.sends[h.sends.length - 1], { time: 370000, dids: batch }, 'production still sends after six minutes');
     h.advance(370200); h.reply();
     h.probe.setPowerState(entertainment);
     h.probe.setPowerState(ignition);
-    h.tick(373000);
-    h.advance(373160); h.reply();
+    h.tick(371530);
+    h.advance(371690); h.reply();
     const beforeRestart = h.sends.length;
-    h.tick(375999);
+    h.tick(373059);
     assert.strictEqual(h.sends.length, beforeRestart, 'returning to ignition keeps the same cadence');
-    h.tick(376000);
+    h.tick(373060);
     h.probe.setPowerState(null);
-    h.advance(376200); h.reply();
-    assert.strictEqual(h.data.diagValues.iat.at, 373160, 'a reply in flight at IPC disconnect does not refresh the sample');
+    h.advance(373260); h.reply();
+    assert.strictEqual(h.data.diagValues.iat.at, 371690, 'a reply in flight at IPC disconnect does not refresh the sample');
     const count = h.sends.length;
-    h.tick(398160);
+    h.tick(391690);
     assert.strictEqual(h.data.snapshot('road').iat, 30);
-    h.tick(398161);
+    h.tick(391691);
     assert.strictEqual(h.data.snapshot('road').iat, null, 'the last sample expires after the IPC disconnect');
     assert.strictEqual(h.sends.length, count);
     assert(!h.last('backoff_enter') && !h.last('phase_start') && !h.last('summary'));
@@ -636,8 +674,7 @@ async function liveSummary() {
     h.reply();
     h.tick(24999);
     assert.strictEqual(h.sends.length, 6, 'live also observes the two-second timeout drain');
-    h.tick(25409);
-    assert.strictEqual(h.sends.length, 6, 'the third rejection gap still applies after the drain');
+    assert.strictEqual(h.probe.nextDueInMs(), 1, 'the timeout drain outlasts the third coexistence retry gap');
     h.probe.setVisible(false);
 
     h.tick(59999);
@@ -766,6 +803,7 @@ function verifyJsonl() {
     await quietResponses();
     await fallbackAndLoop();
     await liveHotSwitch();
+    await liveWake();
     await liveCadence();
     await liveSummary();
     const fixtures = ['someip-manifest.json', '../vehicle-session-20261107/someip-interfaces.json',
@@ -779,5 +817,5 @@ function verifyJsonl() {
         console.log('SKIP: native TASU schema comparison requires local interface fixtures');
     }
     verifyJsonl();
-    console.log('PASS: 1s/10s and 3s/25s live profiles, hot switching, completion-based retry gaps, timing logs, probe stages, deadlines and drain, JSONL rotation');
+    console.log('PASS: 1s/10s and 1.53s/20s live profiles, sub-100ms wake, hot switching, completion-based retry gaps, timing logs, probe stages, deadlines and drain, JSONL rotation');
 })().catch(e => { console.error(e); process.exitCode = 1; });

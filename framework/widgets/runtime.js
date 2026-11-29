@@ -116,6 +116,7 @@ function run(directory, target) {
     if (probe) process.on('disconnect', () => probe.setPowerState(null));
     const cr = new ClusterRender(manifest.id);
     let mode = null, modeAt = 0, current = null, pending = null, stopping = false, skipRoadTick = false;
+    let probeWake = null;
     cr.on('error', e => console.error(String(e)));
     cr.on('ready', () => {
         if (current) current.prevPixels = null;
@@ -207,6 +208,7 @@ function run(directory, target) {
     function stop(code) {
         if (stopping) return;
         stopping = true; clearInterval(timer);
+        clearTimeout(probeWake); probeWake = null;
         if (probe) probe.stop();
         cr.close();
         Promise.all(subscriptions.map(s => s.shutdown())).then(() => process.exit(code));
@@ -265,8 +267,20 @@ function run(directory, target) {
             skipRoadTick = mode === 'road';
         } catch (e) { console.error(e.stack); stop(1); }
     }
+    function tickProbe() {
+        probe.tick();
+        if (typeof probe.nextDueInMs === 'function') {
+            const due = probe.nextDueInMs();
+            if (due !== null && probeWake === null) {
+                probeWake = setTimeout(() => {
+                    probeWake = null;
+                    if (!stopping && probe) tickProbe();
+                }, due);
+            }
+        }
+    }
     const timer = setInterval(() => {
-        if (probe) probe.tick();
+        if (probe) tickProbe();
         if (mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
         renderFrame();
     }, 100);

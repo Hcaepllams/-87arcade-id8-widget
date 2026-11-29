@@ -11,7 +11,8 @@ const { Canvas } = canvas;
 const { GHistory } = require('./g-history');
 const widget = require('./widget');
 let tick, modeChanged, client, probe, exitCode, renders = 0;
-let now = 10000, fixture, renderedSample;
+let probeWake;
+let now = 10000, probeNow = 0, fixture, renderedSample;
 let paint = () => {};
 let sampleData = data => data;
 const watched = new Map(), handlers = {}, warnings = [];
@@ -67,7 +68,9 @@ const context = {
                     observeStatus(key, value) { this.observed.push([key, value]); },
                     start(subscription) { this.started = subscription; },
                     stop() { this.stopped = true; },
-                    tick() {}
+                    ticks: 0, due: null,
+                    tick() { this.ticks++; },
+                    nextDueInMs() { return this.due === null ? null : Math.max(0, this.due - probeNow); }
                 };
                 return probe;
             }
@@ -87,7 +90,16 @@ const context = {
     },
     Date: {now: () => now}, module: { exports: {} }, __dirname, Buffer, console: { log() {}, error(message) { warnings.push(message); } },
     process: { env: {}, on(name, fn) { handlers[name] = fn; }, exit(code) { exitCode = code; } },
-    setInterval(fn, ms) { assert.strictEqual(ms, 100); tick = fn; return 1; }, clearInterval() {}, setTimeout() {}
+    setInterval(fn, ms) { assert.strictEqual(ms, 100); tick = fn; return 1; }, clearInterval() {},
+    setTimeout(fn, ms) {
+        if (ms === 1000) return; // Shutdown deadline.
+        assert(!probeWake, 'at most one probe wake can be pending');
+        return probeWake = { fn, ms };
+    },
+    clearTimeout(timer) {
+        assert.strictEqual(timer, probeWake);
+        probeWake = undefined;
+    }
 };
 (async () => {
     if (ranges) for (const {key} of catalog) {
@@ -274,7 +286,24 @@ const context = {
     handlers.message({ type: 'power-state', state: 'FULL_ON_USER_ON' });
     handlers.disconnect();
     assert.deepStrictEqual(probe.power, ['FULL_ON_USER_ON', 'SHUTDOWN_MODE_USER_OFF', 'FULL_ON_USER_ON', null]);
+    tick();
+    assert.strictEqual(probeWake, undefined, 'an idle probe schedules no wake');
+    probe.due = 30;
+    probeNow = 0;
+    tick();
+    const wake = probeWake;
+    assert.strictEqual(wake.ms, 30);
+    tick();
+    assert.strictEqual(probeWake, wake);
+    probeWake = undefined;
+    const beforeWake = { ticks: probe.ticks, renders };
+    probeNow = 20;
+    wake.fn();
+    assert.strictEqual(probe.ticks, beforeWake.ticks + 1);
+    assert.strictEqual(renders, beforeWake.renders, 'a probe wake does not render');
+    assert.strictEqual(probeWake.ms, 10, 'wake callback renews the remaining sub-100ms deadline');
     handlers.SIGTERM();
+    assert.strictEqual(probeWake, undefined, 'shutdown cancels the pending wake');
     assert(probe.stopped);
     for (let i = 0; i < 20 && exitCode === undefined; i++) await Promise.resolve();
     assert.strictEqual(exitCode, 0);
@@ -383,6 +412,6 @@ const context = {
             await verifyReveal(mode, type, config);
         }
     }
-    console.log('PASS: expanded ROAD/SPORT geometry and cadence, cold-start layer continuity, reconnect full frames, dirty RGBA, bandwidth, refusal recovery, subscriptions and IPC gate');
+    console.log('PASS: expanded ROAD/SPORT geometry and cadence, cold-start layer continuity, reconnect full frames, dirty RGBA, bandwidth, refusal recovery, subscriptions, IPC gate and probe wake');
     console.log('SPORT peak one-second upload: ' + (peakBytes / 1024).toFixed(1) + ' KiB/s (limit 5500 KiB/s)');
 })().catch(e => { console.error(e); process.exitCode = 1; });

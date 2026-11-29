@@ -15,7 +15,7 @@ const DEFAULT_DIDS = [0x580F, 0x586F, 0x4201, 0x5658];
 const LIVE_DIDS = DEFAULT_DIDS.concat(0x4650);
 const LIVE_SUMMARY_INTERVAL = 60000;
 const LIVE_NORMAL = { cadence: 1000, ttl: 10000, rejectGaps: [800, 1200, 1600] };
-const LIVE_COEXISTENCE = { cadence: 3000, ttl: 25000, rejectGaps: [1370, 1890, 2410, 1630] };
+const LIVE_COEXISTENCE = { cadence: 1530, ttl: 20000, rejectGaps: [1090, 1270, 1510, 1190] };
 const LIVE_EVENTS = new Set(['gate', 'status_change', 'malformed', 'tasError', 'live_sample', 'live_summary', 'coexistence_change']);
 const ALTERNATE_DIDS = { 0x586F: 0x4436, 0x5658: 0x58EF };
 const UNSUPPORTED_NRC = new Set(['0x11', '0x12', '0x31']);
@@ -216,6 +216,13 @@ class DiagProbe {
 
     elapsed(now) {
         return this.activeMs + (this.activeSince === null ? 0 : now - this.activeSince);
+    }
+
+    nextDueInMs(now = this.clock()) {
+        if (this.mode !== 'live' || !this.initialized || this.stopped || this.activeSince === null ||
+            this.inFlight || this.backoffUntil !== null) return null;
+        const due = Math.max(this.nextRequest - this.elapsed(now), this.drainUntil - now);
+        return due > 0 && due < 100 ? Math.ceil(due) : null;
     }
 
     enterPhase(phase, elapsed) {
