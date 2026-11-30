@@ -3,15 +3,16 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const EventEmitter = require('events');
 const { ClusterRender } = require(path.resolve(process.env.IDRIVE_APPS || path.join(__dirname, '../idrive-apps'), 'native/cluster-render/js/cluster_render_client'));
 const { initial, ranges, sample, update } = require('./test-profiles');
-const { catalog, defaults, dataCard, tyreCard } = require('./settings');
+const { catalog, defaults, dataCard, tyreCard, geometry } = require('./settings');
 const canvas = require(path.resolve(process.env.IDRIVE7_APPS || path.join(__dirname, '../idrive7-apps'), 'kit/runtime/canvas'));
 const { Canvas } = canvas;
 const { GHistory } = require('./g-history');
 const widget = require('./widget');
 let tick, modeChanged, client, probe, exitCode, renders = 0;
-let probeWake;
+let probeWake, feedSocket, feedWake;
 let now = 10000, probeNow = 0, fixture, renderedSample;
 let paint = () => {};
 let sampleData = data => data;
@@ -47,8 +48,27 @@ class TestClient extends ClusterRender {
         }
     }
 }
+class TestFeed extends EventEmitter {
+    constructor() { super(); this.layouts = []; }
+    setEncoding() {}
+    write(line) {
+        assert(line.endsWith('\n'));
+        this.layouts.push(JSON.parse(line));
+    }
+    destroy() { this.emit('close'); }
+    state(state, revision) {
+        const line = JSON.stringify({type:'state', revision, state, width:0, height:0, fps:0}) + '\n';
+        this.emit('data', line.slice(0, 12));
+        this.emit('data', line.slice(12));
+    }
+    layout() { return this.layouts[this.layouts.length - 1]; }
+}
 const context = {
     require(name) {
+        if (name === 'net') return { createConnection(socket) {
+            assert.equal(socket, context.process.env.CARPLAY_FEED_SOCK || '/var/opt/id8-widgets/state/carplay-feed.sock');
+            return feedSocket = new TestFeed();
+        } };
         if (name === './state') return { appState: () => ({ boot: 'test', load: () => null, save() {} }) };
         if (name.endsWith('/cluster_render_client')) return { ClusterRender: TestClient };
         if (name.endsWith('/widget.js')) return Object.assign({}, widget, {
@@ -64,7 +84,7 @@ const context = {
                     visible: [], power: [], coexistence: [], observed: [], started: false, stopped: false,
                     setVisible(value) { this.visible.push(value); },
                     setPowerState(value) { this.power.push(value); },
-                    setCoexistence(value) { this.coexistence.push(value); },
+                    setCoexistence(enabled, interval) { this.coexistence.push([enabled, interval]); },
                     observeStatus(key, value) { this.observed.push([key, value]); },
                     start(subscription) { this.started = subscription; },
                     stop() { this.stopped = true; },
@@ -92,11 +112,13 @@ const context = {
     process: { env: {}, on(name, fn) { handlers[name] = fn; }, exit(code) { exitCode = code; } },
     setInterval(fn, ms) { assert.strictEqual(ms, 100); tick = fn; return 1; }, clearInterval() {},
     setTimeout(fn, ms) {
+        if (fn.name === 'connect') return feedWake = {fn, ms};
         if (ms === 1000) return; // Shutdown deadline.
         assert(!probeWake, 'at most one probe wake can be pending');
         return probeWake = { fn, ms };
     },
     clearTimeout(timer) {
+        if (!timer || timer === feedWake) return;
         assert.strictEqual(timer, probeWake);
         probeWake = undefined;
     }
@@ -252,10 +274,12 @@ const context = {
             assert(bytes.reduce((a, b) => a + b, 0) <= 5500 * 1024, 'configured cards fit the one-second upload budget');
         }
     }
-    handlers.message({type: 'widget-settings', config: Object.assign({}, preferences, {obdCoexistence: true})});
-    assert.strictEqual(probe.coexistence[probe.coexistence.length - 1], true);
+    for (const interval of [240, 1080, 1560, 2400]) {
+        handlers.message({type: 'widget-settings', config: Object.assign({}, preferences, {obdCoexistence: true, obdIntervalMs: interval})});
+        assert.deepStrictEqual(probe.coexistence.pop(), [true, interval]);
+    }
     handlers.message({type: 'widget-settings', config: undefined});
-    assert.strictEqual(probe.coexistence[probe.coexistence.length - 1], false);
+    assert.deepStrictEqual(probe.coexistence.pop(), [false, undefined]);
     sampleData = data => data;
 
     await new Promise(setImmediate);
@@ -411,7 +435,102 @@ const context = {
                 dataCard(type === 'bars' ? ['rpm', 'boost', 'torque', 'pedal'] : catalog.slice(i * 7, i * 7 + 7).map(m => m.key)));
             await verifyReveal(mode, type, config);
         }
+        const config = defaults();
+        config.modes[mode].columns[1] = {type:'carplay'};
+        await verifyReveal(mode, 'carplay', config);
     }
+    fixture = undefined;
+    modeChanged = null;
+    context.process.env.CARPLAY_FEED_SOCK = '/custom/carplay.sock';
+    context.module.exports.run(__dirname, 'widget');
+    for (let i = 0; i < 30 && !modeChanged; i++) await Promise.resolve();
+    feedSocket.emit('connect');
+    const connected = feedSocket.layout();
+    assert.equal(connected.target, 'widget');
+    assert.equal(connected.visible, false);
+    assert.equal(connected.rect, null);
+    const config = defaults();
+    config.modes.road.columns[0] = {type:'carplay'};
+    config.modes.sport.columns[1] = {type:'carplay'};
+    handlers.message({type:'widget-settings', config});
+    modeChanged({statusDisplayInstrumentPackM:1});
+    const road = Array.from(client.layers.entries())[0];
+    client.layerState(road[0], 'shown');
+    const alpha = (entry, v) => entry[1].image[(entry[1].iw * v.y + v.x) * 4 + 3];
+    const roadWindow = widget.carplayViewport('road', config);
+    const roadCard = geometry('road', config.modes.road)[0];
+    client.emit('target', 'widget', 'shown');
+    const intro = feedSocket.layout();
+    assert.strictEqual(intro.introActive, true);
+    assert.strictEqual(intro.mode, 'road');
+    assert.deepStrictEqual(intro.rect, {
+        x:560 + roadCard.x + 6, y:125 + roadCard.y + 8, w:(roadCard.w - 12) & ~3, h:(roadCard.h - 14) & ~3
+    });
+    feedSocket.state('ready', intro.revision);
+    assert.equal(alpha(road, roadWindow), 255, 'matching ready during intro stays opaque');
+    now += 1000;
+    tick(); tick();
+    const live = feedSocket.layout();
+    assert(!live.introActive && live.revision > intro.revision);
+    feedSocket.state('ready', intro.revision);
+    assert.equal(alpha(road, roadWindow), 255, 'stale ready cannot open the window');
+    feedSocket.state('ready', live.revision);
+    assert.equal(alpha(road, roadWindow), 0);
+    const lastPixel = {x:roadWindow.x + roadWindow.w - 1, y:roadWindow.y + roadWindow.h - 1};
+    assert.equal(alpha(road, lastPixel), 0, 'the ready layer opens the far corner of the expanded viewport');
+    assert(alpha(road, {x:lastPixel.x + 1, y:lastPixel.y}) > 0, 'the rim outside the feed stays visible');
+    feedSocket.state('waiting', live.revision);
+    assert.equal(alpha(road, roadWindow), 255);
+    feedSocket.state('ready', live.revision);
+    assert.equal(alpha(road, roadWindow), 0);
+    const moved = defaults();
+    moved.modes.road.columns[2] = {type:'carplay'};
+    moved.modes.sport.columns[1] = {type:'carplay'};
+    handlers.message({type:'widget-settings', config:moved});
+    const movedWindow = widget.carplayViewport('road', moved), movedLayout = feedSocket.layout();
+    assert(movedLayout.revision > live.revision);
+    feedSocket.state('ready', live.revision);
+    assert.equal(alpha(road, movedWindow), 255);
+    feedSocket.state('ready', movedLayout.revision);
+    assert.equal(alpha(road, movedWindow), 0);
+    modeChanged({statusDisplayInstrumentPackM:2});
+    const sportLayer = Array.from(client.layers.entries()).find(entry => entry[0] !== road[0]);
+    const sportWindow = widget.carplayViewport('sport', moved), sportLayout = feedSocket.layout();
+    assert.equal(alpha(road, movedWindow), 255, 'old layer is opaque while replacement prewarms');
+    assert.deepStrictEqual(sportLayout.rect, Object.assign({}, sportWindow, {x:774 + sportWindow.x, y:170 + sportWindow.y}));
+    client.layerState(sportLayer[0], 'shown');
+    feedSocket.state('ready', sportLayout.revision);
+    assert.equal(alpha(sportLayer, sportWindow), 0);
+    feedSocket.state('offline', sportLayout.revision);
+    assert.equal(alpha(sportLayer, sportWindow), 255);
+    feedSocket.state('ready', sportLayout.revision);
+    now += 1000;
+    tick(); // Allow the intro upload budget to expire before checking the reopened window.
+    assert.equal(alpha(sportLayer, sportWindow), 0);
+    feedSocket.destroy();
+    assert.equal(alpha(sportLayer, sportWindow), 255, 'disconnect seals the window immediately');
+    feedSocket.state('ready', sportLayout.revision);
+    assert.equal(alpha(sportLayer, sportWindow), 255, 'the closed socket cannot reopen the window');
+    assert.equal(feedWake.ms, 1000);
+    now += feedWake.ms;
+    feedWake.fn();
+    feedSocket.emit('error', Error('feed unavailable'));
+    assert.equal(feedWake.ms, 2000);
+    now += feedWake.ms;
+    feedWake.fn();
+    feedSocket.emit('connect');
+    const reconnected = feedSocket.layout();
+    assert(reconnected.revision > sportLayout.revision);
+    feedSocket.state('ready', sportLayout.revision);
+    assert.equal(alpha(sportLayer, sportWindow), 255);
+    feedSocket.state('ready', reconnected.revision);
+    assert.equal(alpha(sportLayer, sportWindow), 0);
+    client.emit('target', 'widget', 'offered');
+    assert.equal(alpha(sportLayer, sportWindow), 255);
+    assert.strictEqual(feedSocket.layout().visible, false);
+    assert.strictEqual(feedSocket.layout().rect, null);
+    handlers.SIGTERM();
+    console.log('PASS: CarPlay absolute layouts, intro, stale revision, waiting/offline, move, mode switch, visibility, disconnect and reconnect');
     console.log('PASS: expanded ROAD/SPORT geometry and cadence, cold-start layer continuity, reconnect full frames, dirty RGBA, bandwidth, refusal recovery, subscriptions, IPC gate and probe wake');
     console.log('SPORT peak one-second upload: ' + (peakBytes / 1024).toFixed(1) + ' KiB/s (limit 5500 KiB/s)');
 })().catch(e => { console.error(e); process.exitCode = 1; });

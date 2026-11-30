@@ -35,6 +35,9 @@ function removeFixture(dir) {
     client.ready = true; client.emit('ready'); assert.equal(calls, 4, 'shutdown cancels an undelivered old wake');
     assert.equal(powerStates[0], 'FULL_ON_USER_ON');
     assert.equal(powerStates[powerStates.length - 1], 'GOODBYE_SCREEN', 'shared power state reaches widget consumers');
+    delete client.wakeWidget;
+    assert.doesNotThrow(() => receive('FULL_ON_USER_ON'), 'upstream client accepts ignition wake');
+    assert.equal(powerStates[powerStates.length - 1], 'FULL_ON_USER_ON');
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'id8-widget-registry-'));
     try {
         const apps = path.join(tmp, 'apps'); fs.mkdirSync(apps);

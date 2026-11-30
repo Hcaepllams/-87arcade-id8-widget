@@ -1,7 +1,7 @@
 'use strict';
-const { groups, catalog, thresholdCatalog, kinds, copy, defaults, switchCardType, capacity, resize, setPrimary } = require('./settings.js');
+const { nextObdInterval, obdSteps, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, copy, defaults, setCardType, capacity, resize, setPrimary } = require('./settings.js');
 const modes = { road: '普通模式', sport: '运动模式' };
-const cardTypes = ['data', 'tyres', 'g'];
+const cardTypes = ['data', 'tyres', 'g', 'carplay'];
 const tyreFields = [['pressure', '显示胎压'], ['temperature', '显示胎温']];
 const groupNames = { temp: '温度', pressure: '压力', perf: '性能', tyre: '四轮' };
 const metrics = new Map(catalog.map(m => [m.key, m]));
@@ -34,7 +34,12 @@ class Menu {
         await this.replace(next);
     }
     reset() { return this.replace(defaults()); }
-    toggleCoexistence() { return this.change(c => { c.obdCoexistence = !c.obdCoexistence; }); }
+    setObdCoexistence(enabled) {
+        return this.change(c => { c.obdCoexistence = enabled; });
+    }
+    adjustObdInterval(delta) {
+        return this.change(c => { c.obdIntervalMs = nextObdInterval(c.obdIntervalMs, delta); });
+    }
     size(mode, count) { return this.change(c => resize(c.modes[mode], count)); }
     primary(mode, index) { return this.change(c => setPrimary(c.modes[mode], index)); }
     moveColumn(mode, from, to) {
@@ -49,7 +54,7 @@ class Menu {
         return this.change(c => { edit(c.modes[mode].columns, index); });
     }
     type(mode, index, type) {
-        return this.card(mode, index, (cards, i) => { cards[i] = switchCardType(cards[i], type); });
+        return this.change(c => setCardType(c.modes[mode], index, type));
     }
     tyre(mode, index, key) {
         return this.card(mode, index, (cards, i) => { cards[i][key] = !cards[i][key]; });
@@ -112,10 +117,13 @@ class Menu {
         const go = page => () => { this.page = page; };
         const parent = { metric: 'thresholds', card: 'layout', groups: 'card', choose: 'groups' };
         const back = row('返回', go(parent[page] || 'home'));
+        const enabled = config.obdCoexistence;
         if (page === 'home') return [
             ...Object.keys(modes).map(key => row(modes[key], () => { this.mode = key; this.page = 'layout'; }, config.modes[key].columns.length + ' 栏')),
             row('颜色阈值', go('thresholds'), Object.keys(config.thresholds).length + ' 项开启'),
-            row('OBD 外设共存', () => this.toggleCoexistence(), config.obdCoexistence ? '开启' : '关闭'),
+            row('OBD 采集模式', () => this.setObdCoexistence(!enabled), obdModes[Number(enabled)].label),
+            ...(enabled ? obdSteps.filter(d => nextObdInterval(config.obdIntervalMs, d) !== config.obdIntervalMs)
+                .map(d => row((d > 0 ? '+' : '') + d, () => this.adjustObdInterval(d), config.obdIntervalMs + ' ms')) : []),
             row('恢复默认', go('reset'))
         ];
         if (page === 'reset') return [back, row('确认恢复默认', async () => { await this.reset(); this.page = 'home'; }, '所有设置')];
@@ -128,10 +136,12 @@ class Menu {
         ];
         const card = layout.columns[column];
         if (page === 'card') return [back,
-            ...cardTypes.map(type => row(kinds[type], () => this.type(mode, column, type), card.type === type ? '已选' : '')),
+            ...cardTypes.map(type => row(kinds[type], () => this.type(mode, column, type), card.type === type ? '已选' :
+                type === 'carplay' && layout.columns.some(c => c.type === 'carplay') ? carplayMoveHint : '')),
             ...[[-1, '左移'], [1, '右移']].filter(([d]) => layout.columns[column + d]).map(([d, label]) =>
                 row(label, async () => { await this.moveColumn(mode, column, column + d); this.column += d; }, columnName(column + d))),
             ...(card.type === 'data' ? [row('数据项目', go('groups'), card.metrics.length + ' 项 / 显示前 ' + capacity(mode, layout, column) + ' 项')] : []),
+            ...(card.type === 'carplay' ? [row(carplayDescription, () => {})] : []),
             ...(card.type === 'tyres' ? tyreFields.filter(([key]) => !card[key] || (card.pressure && card.temperature)).map(([key, label]) =>
                 row(label, () => this.tyre(mode, column, key), card[key] ? '开启' : '关闭')) : [])
         ];

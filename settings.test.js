@@ -10,6 +10,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     assert.equal(initial.version, 2);
     assert.strictEqual(initial.obdCoexistence, false);
     const oldV2 = schema.copy(initial);
+    delete oldV2.obdIntervalMs;
     delete oldV2.obdCoexistence;
     assert.deepStrictEqual(schema.validate(oldV2), initial);
     assert.strictEqual(schema.migrate(oldV2).obdCoexistence, false);
@@ -22,6 +23,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     assert.deepStrictEqual(initial.modes.sport.columns[2].metrics, ['oil','coolant','gearbox','iat','oilPressure','fuelRail','boost']);
     const legacy = schema.copy(initial);
     legacy.version = 1;
+    delete legacy.obdIntervalMs;
     delete legacy.obdCoexistence;
     legacy.modes.sport.columns[2].metrics = ['oil', 'coolant', 'boost'];
     legacy.modes.road.columns[1] = {type:'tyres', pressure:false, temperature:false};
@@ -32,7 +34,25 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     assert.equal(migrated.version, 2);
     assert.strictEqual(migrated.obdCoexistence, false);
     for (const previous of [legacy, oldV2]) {
-        assert.strictEqual(schema.validate(Object.assign({}, previous, {obdCoexistence: true})).obdCoexistence, true);
+        for (const enabled of [true, false]) {
+            const old = Object.assign({}, previous, {obdCoexistence: enabled});
+            for (const normalize of [schema.migrate, schema.validate]) {
+                assert.equal(normalize(old).obdIntervalMs, 480);
+                assert.strictEqual(normalize(old).obdCoexistence, enabled);
+            }
+        }
+        for (const mode of ['standard', 'coex_240', 'coex_360', 'coex_480', 'coex_600', 'coex_1530']) {
+            for (const fields of [{obdMode: mode}, {obdMode: mode, obdCoexistence: mode === 'standard'}]) {
+                const config = schema.validate(Object.assign({}, previous, fields));
+                assert(!('obdMode' in config));
+                assert.equal(config.obdIntervalMs, mode === 'standard' ? 480 : mode === 'coex_1530' ? 1560 : Number(mode.slice(5)));
+                assert.strictEqual(config.obdCoexistence, mode !== 'standard');
+            }
+        }
+        for (const invalid of [0, 120, 239, 241, 480.5, 1530, 2520, null, undefined, '480'])
+            assert.throws(() => schema.migrate(Object.assign({}, previous, {obdMode: 'standard', obdIntervalMs: invalid})), /OBD 采集间隔无效/);
+        for (const invalid of ['unknown', 'constructor', 240, null, undefined, ['standard']])
+            assert.throws(() => schema.validate(Object.assign({}, previous, {obdMode: invalid})), /OBD 采集模式无效/);
         for (const invalid of ['false', 0, null, undefined]) {
             assert.throws(() => schema.validate(Object.assign({}, previous, {obdCoexistence: invalid})), /OBD 外设共存设置必须为布尔值/);
         }
@@ -42,6 +62,23 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     assert.deepStrictEqual(migrated.modes.road.columns[1], {type:'tyres',pressure:true,temperature:false});
     assert.equal(JSON.parse(fs.readFileSync(legacyFile)).version, 1, 'loading v1 does not overwrite the file');
     assert.deepStrictEqual(schema.migrate(migrated), migrated);
+    const modeFile = path.join(dir, 'obd.json');
+    fs.writeFileSync(modeFile, JSON.stringify(Object.assign({}, oldV2, {obdCoexistence: true})));
+    const modeStore = createStore(modeFile, schema);
+    assert.equal(modeStore.get().obdIntervalMs, 480);
+    const menu = new Menu(modeStore.get(), next => modeStore.save(next));
+    for (let interval = 240; interval <= 2400; interval += 120) {
+        assert.equal(schema.validate(Object.assign({}, initial, {obdIntervalMs: interval})).obdIntervalMs, interval);
+    }
+    for (const [delta, expected] of [[-600, 240], [120, 360], [-600, 240], [600, 840], [600, 1440], [600, 2040], [600, 2400]]) {
+        await menu.adjustObdInterval(delta);
+        assert.equal(createStore(modeFile, schema).get().obdIntervalMs, expected);
+    }
+    for (const enabled of [false, true]) {
+        await menu.setObdCoexistence(enabled);
+        assert.strictEqual(modeStore.get().obdCoexistence, enabled);
+        assert.equal(modeStore.get().obdIntervalMs, 2400);
+    }
     const full = schema.catalog.map(m => m.key), slots = schema.copy(initial);
     slots.modes.road.columns[0] = schema.dataCard(full);
     schema.resize(slots.modes.road,1);
@@ -84,6 +121,29 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
         schema.resize(override, 3);
         assert.equal(override.primary, primary, 'an explicit width selection supersedes the hidden primary');
     }
+    const carplayConfig = schema.defaults();
+    for (const mode of ['road', 'sport']) {
+        const layout = carplayConfig.modes[mode];
+        const metrics = schema.copy(schema.dataCard(['speed', 'oil']));
+        layout.columns[0] = metrics;
+        schema.setCardType(layout, 0, 'carplay');
+        schema.setCardType(layout, 2, 'carplay');
+        assert.deepStrictEqual(layout.columns[0].metrics, metrics.metrics, 'moving CarPlay restores saved data');
+        assert.equal(layout.columns[2].type, 'carplay');
+        schema.resize(layout, 1);
+        assert.equal(layout.hidden[1].type, 'carplay');
+        const folded = schema.validate(carplayConfig).modes[mode];
+        schema.resize(folded, 3);
+        assert.equal(folded.columns[2].type, 'carplay', 'a folded CarPlay returns to its column');
+        schema.setCardType(layout, 0, 'carplay');
+        schema.validate(carplayConfig);
+        schema.resize(layout, 3);
+        assert.deepStrictEqual(layout.columns.map(card => card.type), ['carplay', mode === 'road' ? 'tyres' : 'g', 'data']);
+        layout.columns[1] = {type: 'carplay'};
+        assert.throws(() => schema.validate(carplayConfig), /最多显示一张 CarPlay/);
+        layout.columns[1] = {type: 'g'};
+    }
+    schema.validate(carplayConfig);
     const store = createStore(file,schema), updates=[];store.subscribe(v=>updates.push(v));
     const server = process.argv.includes('--no-socket') ? null : serve(store, sock);
     const send = server ? next => request(next, sock) : async next => next === undefined ? store.get() : store.save(next);

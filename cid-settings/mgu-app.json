@@ -1,11 +1,11 @@
 {
   "schema": 1,
   "id": "arcade_settings",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "mguHmi": [
     "ID8"
   ],
-  "tree": "arcade_settings@0.1.4",
+  "tree": "arcade_settings@0.2.0",
   "modules": [
     "src/main.js",
     "src/canvas.js",

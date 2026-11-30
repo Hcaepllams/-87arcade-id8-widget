@@ -54,18 +54,44 @@ function dataCard(layer, card, r, cap, sport) {
     return {readings, bottom: overflow ? r.y + r.h : top + row * rows};
 }
 
+function viewport(r) {
+    return {x: r.x + 6, y: r.y + 8, w: Math.floor((r.w - 12) / 4) * 4, h: Math.floor((r.h - 14) / 4) * 4};
+}
+
+function carplayViewport(mode, config) {
+    const layout = config && config.modes[mode];
+    const index = layout ? layout.columns.findIndex(card => card.type === 'carplay') : -1;
+    return index < 0 ? null : viewport(geometry(mode, layout)[index]);
+}
+
+function carplayCard(layer, r) {
+    const v = viewport(r), x = v.x + v.w / 2, y = v.y + v.h / 2;
+    layer.fillRect(v.x, v.y, v.w, v.h, '#0a0d13');
+    text(layer, 'CARPLAY', x, y - 52, 16, dim, centerAlign);
+    for (let n = -2; n <= 2; n++) {
+        layer.fillRect(x - 48, y + n * 16, 97, 1, '#1b2430');
+        layer.fillRect(x + n * 16, y - 48, 1, 97, '#1b2430');
+    }
+    layer.polyline([[x, y - 21], [x + 15, y + 15], [x, y + 8], [x - 15, y + 15], [x, y - 21]], 2, muted);
+    text(layer, 'WAITING', x, y + 60, 15, dim, centerAlign);
+    return {viewport: v};
+}
+
 function staticLayer(cv, mode, config, draw) {
     const layer = new cv.constructor(cv.w, cv.h), sport = mode === 'sport';
     const layout = config.modes[mode], rects = geometry(mode, layout);
     const cards = layout.columns.map((card, i) => {
         const r = rects[i], x = r.x + r.w / 2, bottom = r.y + r.h;
-        style.card(layer, r, sport && i === (layout.primary === null ? Math.floor(rects.length / 2) : layout.primary));
+        style.card(layer, r, card.type !== 'carplay' && sport &&
+            i === (layout.primary === null ? Math.floor(rects.length / 2) : layout.primary));
+        if (card.type === 'carplay') return carplayCard(layer, r);
         if (card.type === 'data') return dataCard(layer, card, r, capacity(mode, layout, i), sport);
         if (card.type === 'tyres') {
             const top = r.y + 18, row = (bottom - 86 - top) / 2, y = top + row;
             const body = style.chassis(layer, x, y, Math.min(1.35, row / 145));
             return {top, row, body, size: Math.min(sport ? 40 : 56, Math.floor(r.w / 5))};
         }
+        if (card.type !== 'g') return {};
         const directionSize = 14, directionGap = 11;
         const side = textWidth('4.00g', directionSize, num) + directionGap + 14;
         const top = r.y + 42, chartBottom = bottom - 112;
@@ -138,12 +164,18 @@ function render(cv, data, config, draw) {
                     draw.wheelReading(cv, number, m.unit, x, baseline, font, unitSize, 3, anim ? style.opacity(tint, anim.ink) : tint);
                 });
             });
-        } else {
+        } else if (card.type === 'g') {
             if (anim) style.rings(cv, plan.x, plan.y, plan.radius, anim.rings);
             draw.gMeter(cv, data, plan, anim);
+        } else if (card.type === 'carplay' && data.carplayState === 'ready' && !anim && !data.introActive) {
+            const {x, y, w, h} = plan.viewport;
+            for (let row = y; row < y + h; row++) {
+                const start = (row * cv.w + x) * 4;
+                cv.d.fill(0, start, start + w * 4);
+            }
         }
     });
     if (!data.valid) text(cv, data.stale ? 'DATA STALE' : 'NO DATA', cv.w - (mode === 'sport' ? 22 : 48), cv.h - 4,
         14, '#ff4d45', {align: 'right', spacing: 1});
 }
-module.exports = { render };
+module.exports = { render, carplayViewport };

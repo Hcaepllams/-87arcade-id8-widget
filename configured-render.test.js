@@ -3,18 +3,22 @@ const assert = require('assert');
 const path = require('path');
 const { Canvas } = require(path.resolve(process.env.IDRIVE7_APPS || path.join(__dirname, '../idrive7-apps'), 'kit/runtime/canvas'));
 const { render } = require('./render');
+const { carplayViewport } = require('./widget');
 const { text, textWidth } = require('./font-draw');
 const { defaults, geometry, capacity, dataCard, tyreCard, catalog, validate } = require('./settings');
 const { initial, sample } = require('./test-profiles');
 const { GHistory } = require('./g-history');
+const labelAtlas = require('./assets/fonts/arcade-label.json');
+for (const face of labelAtlas.sizes) for (const ch of 'CARPLAYWAITING') assert(face.glyphs[ch.charCodeAt(0)]);
 let frames = 0;
 for (const mode of ['road', 'sport']) for (const count of [1, 2, 3]) {
     for (const primary of [null, ...Array.from({length: count}, (_, i) => i)]) {
-        for (const type of ['data', 'tyres', 'g']) {
+        for (const type of ['data', 'tyres', 'g', 'carplay']) {
             const config = defaults(), layout = config.modes[mode];
-            layout.columns = Array.from({length: count}, () => type === 'data' ? dataCard(['oil', 'coolant', 'boost']) : type === 'tyres' ? tyreCard() : {type: 'g'});
+            layout.columns = Array.from({length: count}, (_, i) => type === 'tyres' ? tyreCard() :
+                type === 'g' || (type === 'carplay' && i === (primary === null ? count - 1 : primary)) ? {type} : dataCard(['oil', 'coolant', 'boost']));
             layout.primary = primary;
-            const cv = new Canvas(mode === 'sport' ? 760 : 1120, mode === 'sport' ? 556 : 660);
+            const {cv, staticText} = trace(mode);
             cv._onText = (s, x, y, size, color, opts) => {
                 assert(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(size));
                 assert(y >= 152 && y < cv.h, 'text remains below navigation and above bottom edge');
@@ -28,6 +32,37 @@ for (const mode of ['road', 'sport']) for (const count of [1, 2, 3]) {
             assert(!cv.d.subarray(0, (mode === 'sport' ? 154 : 152) * cv.w * 4).some(Boolean));
             const rects = geometry(mode, layout);
             rects.forEach((r, i) => { assert(r.x >= 0 && r.x + r.w <= cv.w); assert(capacity(mode, layout, i) >= 3); });
+            const window = carplayViewport(mode, config);
+            if (type === 'carplay') {
+                const {x, y, w, h} = window, offset = (x, y) => (y * cv.w + x) * 4;
+                const r = rects[layout.columns.findIndex(card => card.type === 'carplay')];
+                assert.equal(x, r.x + 6);
+                assert.equal(y, r.y + 8);
+                assert(w % 4 === 0 && r.w - w >= 12 && r.w - w <= 15);
+                assert(h % 4 === 0 && r.h - h >= 14 && r.h - h <= 17);
+                const carplayLabels = staticText.filter(([s]) => s === 'CARPLAY' || s === 'WAITING');
+                assert.deepStrictEqual(carplayLabels.map(([s]) => s), ['CARPLAY', 'WAITING']);
+                for (const [, labelX, labelY, , , opts] of carplayLabels) {
+                    assert.equal(labelX, x + w / 2);
+                    assert.equal(opts.align, 'center');
+                    assert(Math.abs(labelY - y - h / 2) <= 60);
+                }
+                const placeholder = cv.d.slice();
+                const ready = Object.assign({}, data, {carplayState: 'ready'});
+                render(cv, ready, config);
+                for (let row = y; row < y + h; row++) {
+                    assert(!cv.d.subarray(offset(x, row), offset(x + w, row)).some(Boolean), 'all viewport RGBA bytes are zero');
+                    for (let col = x; col < x + w; col++) assert.equal(placeholder[offset(col, row) + 3], 255);
+                }
+                assert(cv.d[offset(x + w / 2, r.y + 1) + 3] > 0, 'the top accent stays visible');
+                assert(cv.d[offset(x - 1, y + h / 2) + 3] > 0, 'the side rim stays visible');
+                for (const intro of [{intro: 0.5}, {introActive: true}]) {
+                    render(cv, Object.assign({}, ready, intro), config);
+                    assert.equal(cv.d[offset(x, y) + 3], 255, 'intro keeps an opaque viewport');
+                }
+                render(cv, Object.assign({}, data, {carplayState: 'waiting'}), config);
+                assert.deepStrictEqual(cv.d, placeholder);
+            } else assert.strictEqual(window, null);
             for (const hidden of [Object.assign({}, data, {valid: false}), Object.assign({}, data, {oil: null})]) render(cv, hidden, config);
             frames++;
         }
@@ -296,7 +331,7 @@ for (const mode of ['road', 'sport']) {
 console.log('PASS: Road and Sport reveals advance at native cadence and converge byte-for-byte');
 
 if (process.argv.includes('--review')) {
-    const fs = require('fs');
+    const fs = require('fs'), path = require('path');
     const out = path.resolve(__dirname, '.impeccable/review');
     if (!fs.existsSync(out)) fs.mkdirSync(out, {recursive:true});
     for (const [name, config, intro] of [

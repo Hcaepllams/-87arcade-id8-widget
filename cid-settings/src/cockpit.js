@@ -1,7 +1,7 @@
 'use strict';
 const logo = require('./logo-asset.js');
 const { Recorder, setImage } = require('./record.js');
-const { catalog, kinds, capacity } = require('./settings.js');
+const { nextObdInterval, obdSteps, obdModes, catalog, kinds, capacity, carplayDescription, carplayMoveHint } = require('./settings.js');
 const { modes, cardTypes, tyreFields, metrics, orderedThresholds, columnName, range, canAdjust } = require('./menu.js');
 
 setImage(logo.id, logo.w, logo.h, logo.data);
@@ -198,29 +198,30 @@ class Cockpit {
     }
 
     general(menu, x, w) {
-        const enabled = menu.config.obdCoexistence;
+        const { obdCoexistence, obdIntervalMs } = menu.config;
+        const selected = obdModes[Number(obdCoexistence)];
         this.region = 'left';
-        this.surface(x, 104, w, 174);
-        this.text('OBD 外设共存', x + 32, 182, 33);
-        this.text('采集频率与外设兼容性设置，全局生效', x + 32, 230, 23, C.sub);
-        this.toggle(x + w - 108, 172, enabled);
-        this.text(enabled ? '已开启' : '已关闭', x + w - 132, 199, 24, enabled ? this.soft : C.sub, 'right');
-        this.target('obd-coexistence', x, 104, w, 174, () => menu.toggleCoexistence());
-
-        const cardW = (w - 24) / 2;
-        ['关闭（默认）', '开启'].forEach((label, i) => {
-            const left = x + i * (cardW + 24), selected = enabled === !!i;
-            this.surface(left, 302, cardW, 318, 18, selected ? active : glass, selected ? '#424b5d' : C.line);
-            this.text(label, left + 32, 363, 28);
-            if (selected) this.g.circle(left + cardW - 38, 352, 6, this.accent);
-            this.text(i ? '错峰退让，兼容外接 OBD 换挡灯或扩展仪表' : '常规高频刷新，适合未接其他 OBD 外设', left + 32, 410, 22, C.sub);
-            this.line(left + 32, 444, cardW - 64);
-            (i ? ['1.5 s', '20 s'] : ['1 s', '10 s']).forEach((value, j) => {
-                const col = left + 32 + j * (cardW - 64) / 2;
-                this.text(value, col, 528, 44);
-                this.text(j ? '数据保留' : '采集间隔', col, 573, 22, C.sub);
+        this.text('OBD 采集模式', x, 150, 32);
+        this.segments(obdModes.map(mode => ['obd-mode:' + mode.id, mode.label,
+            () => menu.setObdCoexistence(mode.id === 'coex'), mode === selected]), x, 178, w, 72);
+        this.surface(x, 289, w, 315);
+        this.text(selected.label, x + 32, 351, 32);
+        this.text(selected.description, x + 32, 399, 23, C.sub);
+        if (obdCoexistence) {
+            const left = x + w / 2, width = (w / 2 - 64) / 4;
+            this.text(obdIntervalMs + ' ms', left, 351, 32);
+            obdSteps.forEach((delta, i) => this.button('obd-step:' + delta, (delta > 0 ? '+' : '') + delta,
+                left + i * (width + 8), 367, width, 56, nextObdInterval(obdIntervalMs, delta) !== obdIntervalMs ?
+                    () => menu.adjustObdInterval(delta) : null));
+        }
+        this.line(x + 32, 438, w - 64);
+        [['采集间隔', ((obdCoexistence ? obdIntervalMs : 100) / 1000).toFixed(2) + ' s'],
+            ['撞车显示', '立即 --'], ['错峰退让', obdCoexistence ? '开启' : '常规']]
+            .forEach(([label, value], i) => {
+                const left = x + 32 + i * (w - 64) / 3;
+                this.text(label, left, 490, 22, C.sub);
+                this.text(value, left, 554, 44);
             });
-        });
     }
 
     layout(menu, left, width, right, detail) {
@@ -253,7 +254,8 @@ class Cockpit {
             }
             this.text(typeName[item.type], x + 14, 481, 25);
             const summary = item.type === 'data' ? item.metrics.length + ' 项' :
-                item.type === 'tyres' ? [item.pressure ? '胎压' : '', item.temperature ? '胎温' : ''].filter(Boolean).join(' + ') : '实时 G 值';
+                item.type === 'tyres' ? [item.pressure ? '胎压' : '', item.temperature ? '胎温' : ''].filter(Boolean).join(' + ') :
+                item.type === 'carplay' ? '仪表地图' : '实时 G 值';
             this.text(summary, x + 14, 514, 19, C.sub);
             this.target('column:' + i, x, 412, w, 120, () => {
                 this.columns[mode] = i;
@@ -281,7 +283,9 @@ class Cockpit {
             this.g.roundRect(right + detail - badgeW, 119, badgeW, 34, 12, overflow ? '#342b20' : '#222732');
             this.text(label, right + detail - 13, 142, 18, overflow ? C.amber : C.sub, 'right');
         }
-        this.segments(cardTypes.map(key => ['type:' + key, typeName[key], () => menu.type(mode, col, key), key === card.type]),
+        const moveCarplay = card.type !== 'carplay' && layout.columns.some(item => item.type === 'carplay');
+        this.segments(cardTypes.map(key => ['type:' + key, typeName[key] + (key === 'carplay' && moveCarplay ? ' 移到本栏' : ''),
+            () => menu.type(mode, col, key), key === card.type]),
             right, 165, detail, 52);
         if (card.type === 'tyres') {
             const both = card.pressure && card.temperature;
@@ -295,7 +299,9 @@ class Cockpit {
             this.text('至少保留胎压或胎温中的一项', right + 12, 480, 22, C.sub);
         } else if (card.type === 'g') {
             this.gauge(right, detail);
-        } else {
+        } else if (card.type === 'carplay') {
+            this.text(carplayDescription, right + 12, 285, 24, C.sub);
+        } else if (card.type === 'data') {
             this.data(menu, mode, col, card.metrics, shown, right, detail);
         }
     }
@@ -459,7 +465,7 @@ class Cockpit {
         this.g.fillRect(0, 0, this.w, H, [4, 5, 8, 200]);
         this.surface(x, y, w, h, 20, glass, '#424b5d');
         this.text('恢复全部默认设置？', x + 34, y + 70, 34);
-        this.text('所有设置都将恢复默认，OBD 外设共存将关闭。', x + 34, y + 119, 23, C.sub);
+        this.text('所有设置都将恢复默认，OBD 将使用标准 100ms。', x + 34, y + 119, 23, C.sub);
         this.button('cancel', '取消', x + 34, y + 162, 166, 56, () => this.cancelReset());
         this.button('confirm', '确认恢复默认', x + w - 244, y + 162, 210, 56, async () => {
             await menu.reset();

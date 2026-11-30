@@ -1,6 +1,7 @@
 'use strict';
+const { obdModes } = require('./src/settings');
 const assert = require('assert'), fs = require('fs'), vm = require('vm'), EventEmitter = require('events');
-const { catalog, defaults, copy, validate } = require('../settings');
+const { catalog, defaults, copy, validate, carplayDescription, carplayMoveHint } = require('../settings');
 const { Canvas } = require('./src/canvas');
 const logo = require('./src/logo-asset');
 const { createHash } = require('crypto');
@@ -188,6 +189,10 @@ function checkResponsiveControls(width) {
                     check();
                     layout.columns[col] = {type: 'g'};
                     check();
+                    layout.columns[col] = {type: 'carplay'};
+                    assert.deepStrictEqual(check().filter(t => t.key.startsWith('type:')).map(t => t.key),
+                        ['type:data', 'type:tyres', 'type:g', 'type:carplay']);
+                    layout.columns[col] = {type: 'g'};
                 }
             }
         }
@@ -202,8 +207,14 @@ function checkResponsiveControls(width) {
         check();
     }
     ui.openPage('general');
-    check();
+    const options = check().filter(t => t.key.startsWith('obd-mode:'));
+    assert.deepStrictEqual(options.map(t => t.key.slice(9)), ['standard', 'coex']);
+    options.forEach((t, i) => assert(ui.g.textWidth(obdModes[i].label, 22) + 16 <= t.w));
     config.obdCoexistence = true;
+    for (const [interval, count] of [[240, 2], [480, 4], [2400, 2]]) {
+        config.obdIntervalMs = interval;
+        assert.equal(check().filter(t => t.key.startsWith('obd-step:')).length, count);
+    }
     const restore = check().find(t => t.key === 'restore');
     restore.run();
     assert.deepStrictEqual(check().map(t => t.key), ['cancel', 'confirm']);
@@ -227,11 +238,11 @@ function checkResponsiveControls(width) {
     assert.equal(component('row0').cells.PrimaryText, '普通模式');
     assert.equal(component('row0').cells.FrequencyText, '3 栏');
     assert(component('row0').cells.FrequencyVisible);
-    assert.equal(component('row3').cells.PrimaryText, 'OBD 外设共存');
-    assert.equal(component('row3').cells.FrequencyText, '关闭');
-    await row('OBD 外设共存');
+    assert.equal(component('row3').cells.PrimaryText, 'OBD 采集模式');
+    assert.equal(component('row3').cells.FrequencyText, '标准 100ms');
+    await row('OBD 采集模式');
     assert.strictEqual(config.obdCoexistence, true);
-    assert.equal(component('row3').cells.FrequencyText, '开启');
+    assert.equal(component('row3').cells.FrequencyText, '外设共存');
     await row('普通模式');
     await row('第 1 栏');
     assert.equal(component('SettingsTitle').cells.Text, '普通模式 / 第 1 栏 · 数据卡片');
@@ -242,6 +253,13 @@ function checkResponsiveControls(width) {
     assert.equal(config.modes.road.columns[1].type, 'data');
     assert.equal(component('SettingsNotice').cells.Text, '已保存');
     assert.equal(component('SettingsTitle').cells.Text, '普通模式 / 第 2 栏 · 数据卡片');
+    await row('CarPlay');
+    assert(app.rows.some(r => r.label === carplayDescription));
+    await row('返回');
+    await row('第 1 栏');
+    assert.equal(app.rows.find(r => r.label === 'CarPlay').value, carplayMoveHint);
+    await row('CarPlay');
+    assert.deepStrictEqual(config.modes.road.columns.map(c => c.type), ['carplay', 'data', 'data']);
     await row('返回'); await row('返回'); await row('恢复默认');
     assert.notDeepStrictEqual(config, defaults());
     await row('确认恢复默认');
@@ -348,6 +366,11 @@ function checkResponsiveControls(width) {
     assert.equal(app.cockpit.group, 'selected', 'tilt west returns from the group');
     await knob(0);
 
+    await tap('type:carplay');
+    assert.equal(config.modes.sport.columns[1].type, 'carplay');
+    await tap('column:2'); await tap('type:carplay');
+    assert.deepStrictEqual(config.modes.sport.columns.map(c => c.type), ['g', 'data', 'carplay']);
+
     await tap('tab:thresholds'); await tap('limit:oilPressure'); await tap('limit:enable');
     await tap('low:3'); await tap('high:2');
     assert.deepStrictEqual(config.thresholds.oilPressure, { low: 1.7, high: 6.6 });
@@ -371,17 +394,23 @@ function checkResponsiveControls(width) {
         return cockpitText.call(this, label, x, y, size, ...style);
     };
     await tap('tab:general');
-    app.cockpit.text = cockpitText;
-    assert.equal(app.cockpit.page, 'general');
-    assert.deepStrictEqual(intervals.slice(-4), ['1 s', '10 s', '1.5 s', '20 s']);
     await knob(0, 0, 7);
-    assert.equal(app.cockpit.focus, 'obd-coexistence');
-    await knob(0, 1);
-    assert.strictEqual(config.obdCoexistence, true);
-    await tap('obd-coexistence');
-    assert.strictEqual(config.obdCoexistence, false);
-    await tap('obd-coexistence');
-    assert.strictEqual(config.obdCoexistence, true);
+    for (const [i, mode] of obdModes.entries()) {
+        const key = 'obd-mode:' + mode.id;
+        if (i) await knob(i);
+        assert.equal(app.cockpit.focus, key);
+        await knob(i, 1);
+        await knob(i);
+        await tap(key);
+        assert.strictEqual(config.obdCoexistence, i !== 0);
+        assert.deepStrictEqual(intervals.slice(-3), [i ? '0.48 s' : '0.10 s', '立即 --', i ? '开启' : '常规']);
+    }
+    await tap('obd-step:-600');
+    assert.equal(config.obdIntervalMs, 240);
+    assert(!app.cockpit.g.targets.some(t => t.key === 'obd-step:-120'));
+    await tap('obd-step:120');
+    assert.equal(config.obdIntervalMs, 360);
+    app.cockpit.text = cockpitText;
     await tap('restore');
     assert(config.thresholds.oilPressure);
     await tap('cancel');

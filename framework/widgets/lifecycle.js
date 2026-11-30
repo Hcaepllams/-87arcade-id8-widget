@@ -5,7 +5,7 @@ async function observe(signals, client, log, onState) {
     const deliver = () => {
         if (recoveryPending && client.ready) {
             recoveryPending = false;
-            client.wakeWidget();
+            if (typeof client.wakeWidget === 'function') client.wakeWidget();
         }
     };
     client.on('ready', deliver);

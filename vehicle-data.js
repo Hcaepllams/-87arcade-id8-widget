@@ -86,6 +86,11 @@ class VehicleData {
         const [min, max] = diagRanges[key];
         this.diagValues[key] = { value: inRange(value, min, max) ? value : null, at: this.clock(), ttl: ttlMs || 8000 };
     }
+    clearDiag() {
+        if (!Object.keys(this.diagValues).length) return;
+        this.diagValues = {};
+        if (this.onDiagCleared) this.onDiagCleared();
+    }
     passiveStatus() {
         const now = this.clock();
         const status = key => {

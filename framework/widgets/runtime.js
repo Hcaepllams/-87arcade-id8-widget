@@ -81,6 +81,79 @@ function uploadFrame(layer, sendPixels) {
     if (sendPixels(ref, rects, patch)) pixels.copy(prevPixels);
 }
 
+function carplayFeed(target, closeWindow, redraw) {
+    const net = require('net');
+    const socketPath = process.env.CARPLAY_FEED_SOCK || '/var/opt/id8-widgets/state/carplay-feed.sock';
+    let socket, retry, connected = false, delay = 1000;
+    let revision = 0, layout = {visible: false, mode: null, introActive: false, rect: null}, ready = false;
+
+    function reset() {
+        ready = false;
+        closeWindow();
+    }
+    function publish() {
+        if (connected) socket.write(JSON.stringify(Object.assign({type: 'layout', revision, target}, layout)) + '\n');
+    }
+    function connect() {
+        const client = socket = net.createConnection(socketPath);
+        let input = '';
+        client.setEncoding('utf8');
+        client.on('connect', () => {
+            connected = true;
+            delay = 1000;
+            revision++;
+            reset();
+            publish();
+        });
+        client.on('data', chunk => {
+            if (!connected || socket !== client) return;
+            input += chunk;
+            let end;
+            while ((end = input.indexOf('\n')) >= 0) {
+                const line = input.slice(0, end);
+                input = input.slice(end + 1);
+                let message;
+                try { message = JSON.parse(line); } catch (e) { continue; }
+                if (!message || message.type !== 'state' || message.revision !== revision) continue;
+                if (message.state === 'ready' && layout.rect && !layout.introActive) {
+                    if (!ready) {
+                        ready = true;
+                        redraw();
+                    }
+                } else if (message.state === 'offline' || message.state === 'waiting') {
+                    reset();
+                }
+            }
+        });
+        client.on('error', () => client.destroy());
+        client.on('close', () => {
+            if (socket !== client) return;
+            connected = false;
+            reset();
+            retry = setTimeout(connect, delay);
+            delay = Math.min(delay + 1000, 3000);
+        });
+    }
+    connect();
+    return {
+        update(next) {
+            if (JSON.stringify(next) !== JSON.stringify(layout)) {
+                layout = next;
+                revision++;
+                reset();
+                publish();
+            }
+            return ready;
+        },
+        stop() {
+            clearTimeout(retry);
+            const client = socket;
+            socket = null;
+            client.destroy();
+        }
+    };
+}
+
 function run(directory, target) {
     const manifest = require(path.join(directory, 'app.json'));
     const plugin = require(path.join(directory, manifest.vehicle));
@@ -102,7 +175,12 @@ function run(directory, target) {
     process.on('message', message => {
         if (message.type === 'widget-settings') {
             settings = message.config;
-            if (probe) probe.setCoexistence(Boolean(settings && settings.obdCoexistence));
+            if (probe) {
+                probe.setCoexistence(!!(settings && settings.obdCoexistence), settings && settings.obdIntervalMs);
+                clearTimeout(probeWake);
+                probeWake = null;
+                tickProbe();
+            }
             renderFrame();
             return;
         }
@@ -112,11 +190,16 @@ function run(directory, target) {
         sleeping = asleep;
         if (data.powerState) data.powerState(message.state);
         if (probe) probe.setPowerState(message.state);
+        if (asleep && feed) updateCarplay();
     });
-    if (probe) process.on('disconnect', () => probe.setPowerState(null));
+    if (probe) {
+        data.onDiagCleared = renderFrame;
+        process.on('disconnect', () => probe.setPowerState(null));
+    }
     const cr = new ClusterRender(manifest.id);
     let mode = null, modeAt = 0, current = null, pending = null, stopping = false, skipRoadTick = false;
-    let probeWake = null;
+    let probeWake = null, targetShown = false;
+    const feed = plugin.carplayViewport && target === 'widget' ? carplayFeed(target, closeCarplay, renderFrame) : null;
     cr.on('error', e => console.error(String(e)));
     cr.on('ready', () => {
         if (current) current.prevPixels = null;
@@ -126,6 +209,7 @@ function run(directory, target) {
     cr.on('target', (t, state, holder, reason) => {
         console.log('target', t, state, reason || '');
         if (t !== target) return;
+        targetShown = state === 'shown';
         if (probe) probe.setVisible(state === 'shown');
         if (state === 'shown' && !introStarted && !sleeping) {
             introStarted = true;
@@ -134,8 +218,13 @@ function run(directory, target) {
             limitUntil = introAt + INTRO_MS + 1000;
             renderFrame();
         }
+        if (feed) updateCarplay();
     });
-    if (probe) cr.on('disconnected', () => probe.setVisible(false));
+    cr.on('disconnected', () => {
+        targetShown = false;
+        if (probe) probe.setVisible(false);
+        if (feed) updateCarplay();
+    });
     function dropPending() {
         const ref = pending.ref;
         pending = null;
@@ -182,11 +271,13 @@ function run(directory, target) {
         const vehicleFields = Object.assign({}, vehicleSignals && vehicleSignals.fields, {
             statusDisplayKombi: v => {
                 const n = v && v.statusDisplayInstrumentPackM;
-                if (n === 0 || n === 'KEINE_AENDERUNG') { if (mode) modeAt = Date.now(); return; }
+                const now = Date.now(), wasStale = now - modeAt > 6000;
                 const previous = mode;
-                mode = n === 1 || n === 'STANDARD_VIEW' ? 'road' : n === 2 || n === 3 || n === 'M_VIEW' || n === 'M_VIEW_PLUS' ? 'sport' : null;
-                modeAt = Date.now();
-                if (mode !== previous) renderFrame();
+                if (n !== 0 && n !== 'KEINE_AENDERUNG') {
+                    mode = n === 1 || n === 'STANDARD_VIEW' ? 'road' : n === 2 || n === 3 || n === 'M_VIEW' || n === 'M_VIEW_PLUS' ? 'sport' : null;
+                }
+                modeAt = now;
+                if (mode !== previous || (mode && wasStale)) renderFrame();
             }
         });
         await watch(vehicle, '1', vehicleFields, false, 2000);
@@ -210,6 +301,11 @@ function run(directory, target) {
         stopping = true; clearInterval(timer);
         clearTimeout(probeWake); probeWake = null;
         if (probe) probe.stop();
+        if (feed) {
+            targetShown = false;
+            updateCarplay();
+            feed.stop();
+        }
         cr.close();
         Promise.all(subscriptions.map(s => s.shutdown())).then(() => process.exit(code));
         setTimeout(() => process.exit(code), 1000);
@@ -228,8 +324,27 @@ function run(directory, target) {
         recentUploads.push({at:now, bytes});
         return true;
     }
+    function updateCarplay() {
+        const visible = Boolean(cr.ready && targetShown && introStarted && !sleeping && mode && Date.now() - modeAt <= 6000);
+        const r = visible && plugin.carplayViewport(mode, settings);
+        const rect = r ? {x: layouts[mode].x + r.x, y: layouts[mode].y + r.y, w: r.w, h: r.h} : null;
+        const introActive = Boolean(introAt && Date.now() - introAt < INTRO_MS);
+        return feed.update({visible, mode, introActive, rect});
+    }
+    function closeCarplay() {
+        for (const layer of [current, pending]) {
+            if (!layer || !layer.carplay) continue;
+            const {frame, config} = layer.carplay;
+            layer.carplay = null;
+            render(layer.canvas, frame, config);
+            // Seal the old viewport before the feed moves or drops its video layer.
+            uploadFrame(layer, (ref, rects, pixels) => cr.pixels(ref, rects, pixels));
+        }
+    }
     function renderFrame() {
-        if (!cr.ready || stopping) return;
+        if (stopping) return;
+        const carplayReady = feed && updateCarplay();
+        if (!cr.ready) return;
         if (!mode || Date.now() - modeAt > 6000) {
             for (const layer of [current, pending]) {
                 if (!layer || !layer.visible) continue;
@@ -261,6 +376,10 @@ function run(directory, target) {
                 const intro = Math.min(1, (Date.now() - introAt) / INTRO_MS);
                 frame = Object.assign({}, frame, {intro});
                 if (intro === 1) introAt = 0;
+            }
+            if (carplayReady) {
+                layer.carplay = {frame, config: settings};
+                frame = Object.assign({}, frame, {carplayState: 'ready'});
             }
             render(layer.canvas, frame, settings);
             uploadFrame(layer, sendPixels);

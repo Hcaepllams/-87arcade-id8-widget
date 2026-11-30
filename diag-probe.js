@@ -14,8 +14,10 @@ const CADENCE = [0, 3000, 0, 5000, 1500, 1500, 0];
 const DEFAULT_DIDS = [0x580F, 0x586F, 0x4201, 0x5658];
 const LIVE_DIDS = DEFAULT_DIDS.concat(0x4650);
 const LIVE_SUMMARY_INTERVAL = 60000;
-const LIVE_NORMAL = { cadence: 1000, ttl: 10000, rejectGaps: [800, 1200, 1600] };
-const LIVE_COEXISTENCE = { cadence: 1530, ttl: 20000, rejectGaps: [1090, 1270, 1510, 1190] };
+const MIN_LIVE_GAP_MS = 25;
+const coexGaps = [540, 670, 830, 510];
+const { OBD_INTERVAL, validObdInterval } = require('./settings');
+const standardProfile = { mode: 'standard', cadence: 100, ttl: 10000, backoff: false, rejectGaps: [150, 300, 500] };
 const LIVE_EVENTS = new Set(['gate', 'status_change', 'malformed', 'tasError', 'live_sample', 'live_summary', 'coexistence_change']);
 const ALTERNATE_DIDS = { 0x586F: 0x4436, 0x5658: 0x58EF };
 const UNSUPPORTED_NRC = new Set(['0x11', '0x12', '0x31']);
@@ -106,7 +108,7 @@ class DiagProbe {
         this.hardTimeoutMs = opts.hardTimeoutMs || 8000;
         this.powerTtlMs = opts.powerTtlMs || 10000;
         this.loop = opts.loop === undefined ? process.env.ID8_DIAG_LOOP === '1' : opts.loop;
-        this.write = opts.write || jsonlWriter(process.env.ID8_DIAG_LOG);
+        this.write = opts.write || jsonlWriter(process.env.ID8_DIAG_LOG || '/var/opt/club-dashboard-startup/diag-probe.jsonl');
         this.visible = false;
         this.powerActive = false;
         this.powerState = null;
@@ -123,12 +125,13 @@ class DiagProbe {
         this.nextUnsolicitedAt = 0;
         if (this.mode === 'probe') this.resetRound();
         else {
-            this.liveProfile = LIVE_NORMAL;
+            this.liveProfile = standardProfile;
             this.nextRequest = 0;
             this.liveStats = newLiveStats();
             this.liveConsecRej = 0;
             this.liveDoneAt = null;
             this.liveLastOkAt = null;
+            this.liveTiming = null;
         }
     }
 
@@ -163,7 +166,7 @@ class DiagProbe {
         this.write(Object.assign({
             tsUtc: new Date().toISOString(), monoMs: this.clock(),
             phase: live ? 'LIVE' : PHASES[phase === undefined ? this.phase : phase], event
-        }, fields));
+        }, live ? { mode: this.liveProfile.mode, cadenceMs: this.liveProfile.cadence } : {}, fields));
     }
 
     observeStatus(key, value) {
@@ -172,12 +175,21 @@ class DiagProbe {
         this.record('status_change', { signal: key, value });
     }
 
-    setCoexistence(enabled) {
-        const profile = enabled ? LIVE_COEXISTENCE : LIVE_NORMAL;
-        if (this.mode !== 'live' || this.liveProfile === profile) return;
+    setCoexistence(enabled, interval = OBD_INTERVAL.default) {
+        if (this.mode !== 'live') return;
+        if (enabled && !validObdInterval(interval)) throw Error('OBD 采集间隔无效');
+        const cadence = enabled ? interval : standardProfile.cadence;
+        if (this.liveProfile.cadence === cadence) return;
+        const profile = enabled ? { mode: 'coex_' + interval, cadence, ttl: 20000, backoff: true, rejectGaps: coexGaps } : standardProfile;
         this.liveProfile = profile;
-        if (!this.inFlight) this.nextRequest = Math.min(this.nextRequest, this.elapsed(this.clock()) + profile.cadence);
-        this.record('coexistence_change', { obdCoexistence: enabled });
+        if (this.inFlight && this.inFlight.at !== null) {
+            this.inFlight.switched = true;
+        } else if (this.liveTiming) {
+            const timing = this.liveTiming;
+            this.nextRequest = Math.max(timing.anchor + profile.cadence, timing.readyAt);
+            timing.onGrid = false;
+        }
+        this.record('coexistence_change', { obdCoexistence: profile.backoff });
     }
 
     setVisible(visible) {
@@ -336,7 +348,10 @@ class DiagProbe {
             request.hardDeadline = now + this.hardTimeoutMs;
             if (live) {
                 request.gapMs = this.liveDoneAt === null ? null : now - this.liveDoneAt;
-                request.elapsed = elapsed;
+                request.scheduled = this.nextRequest;
+                request.anchor = this.liveTiming && this.liveTiming.onGrid && elapsed - request.scheduled <= 20
+                    ? request.scheduled : elapsed;
+                this.liveTiming = null;
             }
             const stats = live ? this.liveStats : this.stats[request.phase];
             stats.sent++;
@@ -503,6 +518,7 @@ class DiagProbe {
             if (this.liveLastOkAt !== null) stats.maxOkGapMs = Math.max(stats.maxOkGapMs, now - this.liveLastOkAt);
             this.liveLastOkAt = now;
         } else if (failed) {
+            if (this.data && typeof this.data.clearDiag === 'function') this.data.clearDiag();
             this.liveConsecRej++;
             stats.maxConsecRej = Math.max(stats.maxConsecRej, this.liveConsecRej);
         }
@@ -513,7 +529,10 @@ class DiagProbe {
             const gaps = this.liveProfile.rejectGaps;
             this.nextRequest = elapsed + gaps[(this.liveConsecRej - 1) % gaps.length];
         } else if (outcome === 'ok') {
-            this.nextRequest = Math.max(request.elapsed + this.liveProfile.cadence, elapsed + 200);
+            const slot = request.anchor + this.liveProfile.cadence;
+            const readyAt = elapsed + MIN_LIVE_GAP_MS;
+            this.nextRequest = Math.max(slot, readyAt);
+            this.liveTiming = { anchor: request.anchor, readyAt, onGrid: !request.switched && slot >= readyAt };
         }
 
         this.record('live_sample', {

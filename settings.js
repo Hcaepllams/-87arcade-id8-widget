@@ -60,12 +60,14 @@ const thresholdCatalog = [
 ].map(([key, name, unit, kind, low, high, smallStep, bigStep, min, max]) =>
     Object.assign({ key, name, unit, kind, default: {low, high}, smallStep, bigStep, min, max, highColor: '#ff4d45' }, thresholdStyle[kind]));
 const byKey = new Map(catalog.map(m => [m.key, m]));
-const kinds = { tyres: '轮胎', g: 'G 值表', data: '数据卡片' };
+const kinds = { tyres: '轮胎', g: 'G 值表', data: '数据卡片', carplay: 'CarPlay' };
+const carplayDescription = '将 CarPlay 地图投到仪表，等比完整显示，不占用中控屏';
+const carplayMoveHint = '选择 CarPlay 会移到本栏，原栏恢复为数据卡片';
 const copy = value => JSON.parse(JSON.stringify(value));
 const dataCard = keys => ({ type: 'data', metrics: keys.slice() });
 const tyreCard = () => ({ type: 'tyres', pressure: true, temperature: true });
 function defaults() {
-    return { version: 2, obdCoexistence: false, modes: {
+    return { version: 2, obdCoexistence: false, obdIntervalMs: OBD_INTERVAL.default, modes: {
         road: { primary: null, hidden: [], columns: [dataCard(['oil', 'coolant', 'gearbox', 'iat']), tyreCard(), dataCard(['oilPressure', 'fuelRail', 'boost'])] },
         sport: { primary: 1, hidden: [], columns: [tyreCard(), { type: 'g' }, dataCard(['oil', 'coolant', 'gearbox', 'iat', 'oilPressure', 'fuelRail', 'boost'])] }
     }, thresholds: { oil: copy(thresholdCatalog[0].default), coolant: copy(thresholdCatalog[1].default) } };
@@ -74,6 +76,8 @@ function resize(layout, count) {
     const cards = layout.columns.concat(layout.hidden || []);
     while (cards.length < count) cards.push(dataCard(['oil', 'coolant']));
     layout.columns = cards.slice(0, count);
+    const carplay = layout.columns.findIndex(card => card.type === 'carplay');
+    if (carplay >= 0) setCardType(layout, carplay, 'carplay');
     layout.hidden = cards.slice(count);
     if (layout.primary >= count) {
         layout.hiddenPrimary = layout.primary;
@@ -120,6 +124,14 @@ function switchCardType(card, nextType) {
     if (Object.keys(saved).length) next.saved = saved;
     return next;
 }
+function setCardType(layout, index, nextType) {
+    if (nextType === 'carplay') {
+        layout.columns.forEach((card, i) => {
+            if (i !== index && card.type === 'carplay') layout.columns[i] = switchCardType(card, 'data');
+        });
+    }
+    layout.columns[index] = switchCardType(layout.columns[index], nextType);
+}
 function color(key, value, config) {
     if (!Number.isFinite(value)) return '#7890a6';
     const metric = byKey.get(key);
@@ -129,15 +141,33 @@ function color(key, value, config) {
     const high = metric.kind === 'info' ? value > limit.high : value >= limit.high;
     return high ? '#ff4d45' : '#ffffff';
 }
+const OBD_INTERVAL = {min: 240, max: 2400, step: 120, bigStep: 600, default: 480};
+const obdSteps = [-OBD_INTERVAL.bigStep, -OBD_INTERVAL.step, OBD_INTERVAL.step, OBD_INTERVAL.bigStep];
+const nextObdInterval = (current, delta) => Math.max(OBD_INTERVAL.min, Math.min(OBD_INTERVAL.max, current + delta));
+const validObdInterval = v => Number.isInteger(v) && v >= OBD_INTERVAL.min && v <= OBD_INTERVAL.max && v % OBD_INTERVAL.step === 0;
+const legacyIntervals = new Map([['standard', 480], ['coex_240', 240], ['coex_360', 360],
+    ['coex_480', 480], ['coex_600', 600], ['coex_1530', 1560]]);
+const obdModes = [
+    {id: 'standard', label: '标准 100ms', description: '未接外部 OBD 设备时使用。'},
+    {id: 'coex', label: '外设共存', description: '调整采集间隔，为外接设备留出时间。'}
+];
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
 function migrate(raw) {
     if (!object(raw) || (raw.version !== 1 && raw.version !== 2)) return raw;
     const obdCoexistence = Object.prototype.hasOwnProperty.call(raw, 'obdCoexistence') ? raw.obdCoexistence : false;
     if (typeof obdCoexistence !== 'boolean') throw Error('OBD 外设共存设置必须为布尔值');
-    if (raw.version === 2) return raw.obdCoexistence === obdCoexistence ? raw : Object.assign({}, raw, {obdCoexistence});
-    const value = copy(raw);
+    const hasMode = Object.prototype.hasOwnProperty.call(raw, 'obdMode');
+    if (hasMode && !legacyIntervals.has(raw.obdMode)) throw Error('OBD 采集模式无效');
+    const interval = Object.prototype.hasOwnProperty.call(raw, 'obdIntervalMs') ? raw.obdIntervalMs :
+        hasMode ? legacyIntervals.get(raw.obdMode) : OBD_INTERVAL.default;
+    if (!validObdInterval(interval)) throw Error('OBD 采集间隔无效');
+    const value = raw.version === 2 ? Object.assign({}, raw) : copy(raw);
+    Object.assign(value, {
+        obdCoexistence: hasMode ? raw.obdMode !== 'standard' : obdCoexistence, obdIntervalMs: interval
+    });
+    delete value.obdMode;
+    if (raw.version === 2) return value;
     value.version = 2;
-    value.obdCoexistence = obdCoexistence;
     if (object(value.thresholds)) {
         const limits = value.thresholds;
         // When corners differ, retain the first configured threshold in wheel order.
@@ -169,7 +199,7 @@ function validate(raw) {
     const value = migrate(raw);
     if (!object(value) || value.version !== 2) throw Error('设置版本不支持');
     if (!object(value.modes) || !object(value.thresholds)) throw Error('设置格式不正确');
-    const out = {version: 2, obdCoexistence: value.obdCoexistence, modes: {}, thresholds: {}};
+    const out = {version: 2, obdIntervalMs: value.obdIntervalMs, obdCoexistence: value.obdCoexistence, modes: {}, thresholds: {}};
     function metrics(keys) {
         if (!Array.isArray(keys) || keys.length > catalog.length || new Set(keys).size !== keys.length || keys.some(key => !byKey.has(key))) throw Error('数据项目无效');
         return keys.slice();
@@ -199,6 +229,7 @@ function validate(raw) {
         const hidden = layout.hidden === undefined ? [] : layout.hidden;
         if (!Array.isArray(hidden) || hidden.length + layout.columns.length > 3) throw Error('保留栏配置无效');
         out.modes[mode] = {primary: layout.primary, columns: layout.columns.map(validateCard), hidden: hidden.map(validateCard)};
+        if (out.modes[mode].columns.filter(card => card.type === 'carplay').length > 1) throw Error('每种模式最多显示一张 CarPlay 卡片');
         const index = layout.hiddenPrimary;
         if (layout.primary === null && Number.isInteger(index) && index >= layout.columns.length && index < layout.columns.length + hidden.length) {
             out.modes[mode].hiddenPrimary = index;
@@ -212,4 +243,4 @@ function validate(raw) {
     }
     return out;
 }
-module.exports = { groups, catalog, thresholdCatalog, kinds, defaults, copy, dataCard, tyreCard, geometry, capacity, color, migrate, validate, resize, setPrimary, switchCardType };
+module.exports = { OBD_INTERVAL, obdSteps, nextObdInterval, validObdInterval, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, defaults, copy, dataCard, tyreCard, geometry, capacity, color, migrate, validate, resize, setPrimary, switchCardType, setCardType };

@@ -85,6 +85,16 @@ for (const [key, value] of [['iat', Infinity], ['oilPressure', -0.51], ['fuelRai
     powertrain.receiveDiag(key, value);
     assert.strictEqual(powertrain.snapshot('sport')[key], null, key);
 }
+powertrain.receiveDiag('boost', 1.7);
+assert.strictEqual(powertrain.snapshot('sport').boost, 1.7);
+powertrain.clearDiag();
+assert.strictEqual(powertrain.snapshot('sport').boost, null);
+boost(90); gearbox(80);
+powertrain.receiveDiag('gearbox', 72);
+powertrain.receiveDiag('boost', 1.7);
+powertrain.clearDiag();
+assert.strictEqual(powertrain.snapshot('sport').boost, 0.9);
+assert.strictEqual(powertrain.snapshot('sport').gearbox, 32);
 const passive = new VehicleData(() => now);
 const extra = [
     ['rpm', 'statusEngineSpeed2', 'actualValueRPMEngineCrankshaft', 12000, 3000, 65535],
