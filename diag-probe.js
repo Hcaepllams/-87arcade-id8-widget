@@ -15,7 +15,7 @@ const DEFAULT_DIDS = [0x580F, 0x586F, 0x4201, 0x5658];
 const LIVE_DIDS = DEFAULT_DIDS.concat(0x4650);
 const LIVE_SUMMARY_INTERVAL = 60000;
 const MIN_LIVE_GAP_MS = 25;
-const coexGaps = [540, 670, 830, 510];
+const coexGaps = [25, 360, 670, 830];
 const { OBD_INTERVAL, validObdInterval } = require('./settings');
 const standardProfile = { mode: 'standard', cadence: 100, ttl: 10000, backoff: false, rejectGaps: [150, 300, 500] };
 const LIVE_EVENTS = new Set(['gate', 'status_change', 'malformed', 'tasError', 'live_sample', 'live_summary', 'coexistence_change']);
@@ -518,7 +518,6 @@ class DiagProbe {
             if (this.liveLastOkAt !== null) stats.maxOkGapMs = Math.max(stats.maxOkGapMs, now - this.liveLastOkAt);
             this.liveLastOkAt = now;
         } else if (failed) {
-            if (this.data && typeof this.data.clearDiag === 'function') this.data.clearDiag();
             this.liveConsecRej++;
             stats.maxConsecRej = Math.max(stats.maxConsecRej, this.liveConsecRej);
         }
@@ -528,6 +527,8 @@ class DiagProbe {
         if (failed) {
             const gaps = this.liveProfile.rejectGaps;
             this.nextRequest = elapsed + gaps[(this.liveConsecRej - 1) % gaps.length];
+            if (this.onLiveFailure) this.onLiveFailure();
+            if (this.data && typeof this.data.clearDiag === 'function') this.data.clearDiag();
         } else if (outcome === 'ok') {
             const slot = request.anchor + this.liveProfile.cadence;
             const readyAt = elapsed + MIN_LIVE_GAP_MS;

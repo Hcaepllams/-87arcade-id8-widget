@@ -194,12 +194,13 @@ function run(directory, target) {
     });
     if (probe) {
         data.onDiagCleared = renderFrame;
+        probe.onLiveFailure = scheduleProbeWake;
         process.on('disconnect', () => probe.setPowerState(null));
     }
     const cr = new ClusterRender(manifest.id);
     let mode = null, modeAt = 0, current = null, pending = null, stopping = false, skipRoadTick = false;
     let probeWake = null, targetShown = false;
-    const feed = plugin.carplayViewport && target === 'widget' ? carplayFeed(target, closeCarplay, renderFrame) : null;
+    const feed = plugin.carplayViewport && manifest.target === 'widget' ? carplayFeed(target, closeCarplay, renderFrame) : null;
     cr.on('error', e => console.error(String(e)));
     cr.on('ready', () => {
         if (current) current.prevPixels = null;
@@ -388,6 +389,9 @@ function run(directory, target) {
     }
     function tickProbe() {
         probe.tick();
+        scheduleProbeWake();
+    }
+    function scheduleProbeWake() {
         if (typeof probe.nextDueInMs === 'function') {
             const due = probe.nextDueInMs();
             if (due !== null && probeWake === null) {

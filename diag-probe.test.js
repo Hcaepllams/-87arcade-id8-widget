@@ -488,9 +488,9 @@ async function fallbackAndLoop() {
 
 async function liveHotSwitch() {
     for (const [mode, cadence, gaps] of [
-        ['standard', 100, [150, 300, 500]], ['coex_240', 240, [540, 670, 830, 510]],
-        ['coex_360', 360, [540, 670, 830, 510]], ['coex_480', 480, [540, 670, 830, 510]],
-        ['coex_600', 600, [540, 670, 830, 510]], ['coex_2400', 2400, [540, 670, 830, 510]]
+        ['standard', 100, [150, 300, 500]], ['coex_240', 240, [25, 360, 670, 830]],
+        ['coex_360', 360, [25, 360, 670, 830]], ['coex_480', 480, [25, 360, 670, 830]],
+        ['coex_600', 600, [25, 360, 670, 830]], ['coex_2400', 2400, [25, 360, 670, 830]]
     ]) {
         const h = await harness({mode: 'live'});
         h.probe.setCoexistence(mode !== 'standard', cadence);
@@ -676,7 +676,9 @@ async function liveCadence() {
 
     let sendAt = 480;
     let previousDone = 160;
-    const gaps = [540, 670, 830, 510, 540];
+    const gaps = [25, 360, 670, 830, 25];
+    let wake;
+    h.probe.onLiveFailure = () => { wake = h.probe.nextDueInMs(); };
     for (let i = 0; i < gaps.length; i++) {
         const doneAt = sendAt + 3200;
         h.tick(sendAt);
@@ -685,6 +687,7 @@ async function liveCadence() {
         assert(h.probe.inFlight);
         h.raw(tasReject.concat(0));
         assert.strictEqual(h.probe.inFlight, null, 'long TASU rejections end on arrival');
+        assert.strictEqual(wake, gaps[i] < 100 ? gaps[i] : null, 'wake uses the new deadline even when readings are already clear');
         h.tick(doneAt);
         h.tick(doneAt + gaps[i] - 1);
         assert.strictEqual(h.sends.length, i + 2, 'the phase-shift gap starts at completion');
@@ -705,9 +708,9 @@ async function liveCadence() {
     h.tick(sendAt + 483);
     h.advance(sendAt + 3483); h.error('TAS_CONNECTION_ERROR');
     assert.strictEqual(h.last('live_sample').streak, 1);
-    h.tick(sendAt + 4022);
+    h.tick(sendAt + 3507);
     assert.strictEqual(h.sends.length, gaps.length + 3);
-    h.tick(sendAt + 4023);
+    h.tick(sendAt + 3508);
     assert.strictEqual(h.sends.length, gaps.length + 4);
     h.reply();
 
@@ -748,8 +751,8 @@ async function liveCollisions() {
         }
         const fresh = [30, 2.5, 200, 72];
         const missing = [null, null, null, null];
-        let repaint;
-        h.data.onDiagCleared = () => { repaint = readings(); };
+        let repaint, wake;
+        h.data.onDiagCleared = () => { repaint = readings(); wake = h.probe.nextDueInMs(); };
         h.tick(0); h.reply();
         assert.deepStrictEqual(readings(), fresh);
         h.tick(480);
@@ -757,11 +760,12 @@ async function liveCollisions() {
         if (outcome === 'tasError') h.error('TAS_CONNECTION_ERROR');
         if (outcome === 'tasReject') h.raw(tasReject);
         assert.strictEqual(h.last('live_sample').out, outcome);
+        assert.strictEqual(wake, outcome === 'timeout' ? null : 25);
         assert.deepStrictEqual(repaint, missing);
         assert.deepStrictEqual(readings(), missing);
         const { oil, coolant, rpm, boost } = h.data.snapshot('road');
         assert.deepStrictEqual([oil, coolant, rpm, boost], [42, 50, 3000, 0.78]);
-        h.tick(outcome === 'timeout' ? 6480 : 1020);
+        h.tick(outcome === 'timeout' ? 6480 : 505);
         assert.deepStrictEqual(readings(), missing);
         h.reply();
         assert.deepStrictEqual(readings(), fresh);
