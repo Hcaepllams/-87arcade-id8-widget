@@ -11,7 +11,7 @@ const centerAlign = {align: 'center'};
 const dim = '#9ea8b8', muted = '#7890a6';
 const fmt = (v, n) => Number.isFinite(v) ? v.toFixed(n) : '--';
 
-function dataCard(layer, card, r, cap, sport) {
+function dataCard(layer, card, r, cap, sport, skin) {
     const visible = card.metrics.slice(0, cap), overflow = card.metrics.length - visible.length;
     if (!visible.length) {
         text(layer, 'NO METRICS', r.x + r.w / 2, r.y + r.h / 2 + 6, 16, muted, centerAlign);
@@ -26,23 +26,32 @@ function dataCard(layer, card, r, cap, sport) {
     const slots = across === 1 && rows >= 5 ? 7 : rows;
     const top = r.y + topPad + (available - Math.min(available, row * slots)) / 2;
     const labelSize = sport ? 15 : 16, unitSize = spread && !sport ? 18 : sport ? 14 : 15;
-    const size = spread ? (sport ? 38 : 56) : (sport ? 38 : 42);
+    const dense = across > 1 && visible.length > 7;
+    const size = dense ? (sport ? 34 : 38) : spread ? (sport ? 38 : 56) : (sport ? 38 : 42);
     const inset = sport ? 14 : 18;
     const readings = visible.map((key, i) => {
         const m = metrics.get(key);
         const x = r.x + Math.floor(i / rows) * width + inset;
         const y = top + i % rows * row;
-        const right = x + width - inset * 2, barWidth = right - x;
+        const right = x + width - inset * 2;
         const baseline = y + (spread ? row / 2 + 4 : row / 2 + size * 0.34);
         const labelY = baseline - (spread ? size * 0.22 : size * 0.19);
         const numberRight = right - textWidth(m.unit, unitSize) - 5;
         const numberWidth = numberRight - x - textWidth(m.label, labelSize) - 16;
-        text(layer, m.label, x, labelY, labelSize, dim);
-        text(layer, m.unit, right, spread ? baseline : labelY, unitSize, dim, rightAlign);
-        const barY = Math.round(y + row * 0.70);
-        if (spread) style.track(layer, x, barY, barWidth, 5);
-        else if (rows >= 5 && i % rows) layer.fillRect(x, Math.round(y), barWidth, 1, '#ffffff14');
-        return {m, x, baseline, numberRight, numberWidth, size, spread, barY, barWidth};
+        text(layer, m.label, x, labelY, labelSize, skin.label);
+        text(layer, m.unit, right, spread ? baseline : labelY, unitSize, skin.unit, rightAlign);
+        const wideTrack = spread && across === 1;
+        const compactWidth = dense ? 90 : Math.max(90, Math.round((right - x) * 0.46));
+        const barWidth = wideTrack ? right - x : Math.min(numberRight - x, compactWidth);
+        const barX = (wideTrack ? right : numberRight) - barWidth;
+        const barY = Math.round(spread ? y + row * 0.70 : baseline + 3);
+        const barHeight = skin.id === 'aerogp' ? 7 : skin.id === 'stock' && !spread ? 3 : 5;
+        if (!spread && rows >= 5 && i % rows) layer.fillRect(x, Math.round(y), right - x, 1, '#ffffff14');
+        style.track(layer, barX, barY, barWidth, barHeight, skin);
+        if (m.key === 'boost') layer.fillRect(Math.round(barX - m.min / (m.max - m.min) * barWidth),
+            barY - 2, 1, barHeight + 4, '#8da9c2');
+        if (skin.id === 'mecha') layer.fillRect(x - 7, labelY - 8, 3, 3, skin.unit);
+        return {m, barX, baseline, numberRight, numberWidth, size, barY, barWidth, barHeight};
     });
 
     if (overflow) {
@@ -77,27 +86,47 @@ function carplayCard(layer, r) {
     return {viewport: v};
 }
 
-function staticLayer(cv, mode, config, draw) {
+function staticLayer(cv, mode, config, draw, skin) {
     const layer = new cv.constructor(cv.w, cv.h), sport = mode === 'sport';
     const layout = config.modes[mode], rects = geometry(mode, layout);
     const cards = layout.columns.map((card, i) => {
         const r = rects[i], x = r.x + r.w / 2, bottom = r.y + r.h;
         style.card(layer, r, card.type !== 'carplay' && sport &&
-            i === (layout.primary === null ? Math.floor(rects.length / 2) : layout.primary));
+            i === (layout.primary === null ? Math.floor(rects.length / 2) : layout.primary), skin);
+        if (skin.id === 'stock') style.accent(layer, r, sport);
         if (card.type === 'carplay') return carplayCard(layer, r);
-        if (card.type === 'data') return dataCard(layer, card, r, capacity(mode, layout, i), sport);
+        if (card.type === 'data') return dataCard(layer, card, r, capacity(mode, layout, i), sport, skin);
         if (card.type === 'tyres') {
             const top = r.y + 18, row = (bottom - 86 - top) / 2, y = top + row;
-            const body = style.chassis(layer, x, y, Math.min(1.35, row / 145));
-            return {top, row, body, size: Math.min(sport ? 40 : 56, Math.floor(r.w / 5))};
+            const body = style.chassis(layer, x, y, Math.min(1.35, row / 145), skin);
+            const size = Math.min(sport ? 40 : 56, Math.floor(r.w / 5)), both = card.pressure && card.temperature;
+            const corners = wheels.map((wheel, index) => {
+                const x = r.x + r.w * (index % 2 ? 0.75 : 0.25);
+                const y = top + (Math.floor(index / 2) + 0.5) * row;
+                const keys = card.pressure ? ['pressure' + wheel] : [];
+                if (card.temperature) keys.push('tyre' + wheel);
+                if (skin.id !== 'stock') text(layer, wheel, x, y - size - 8, 14, skin.label, centerAlign);
+                return keys.map((key, j) => {
+                    const m = metrics.get(key);
+                    const font = j === 0 ? size : Math.round(size * 0.68);
+                    const unitSize = Math.max(14, Math.round(font * 0.4)), unitWidth = textWidth(m.unit, unitSize);
+                    const baseline = y + (both ? (j === 0 ? -4 : size * 0.60) : size * 0.35);
+                    const width = r.w / 2 - 14;
+                    const groupWidth = Math.min(width, textWidth(m.kind === 'pressure' ? '3.2' : '95', font, num) + 3 + unitWidth);
+                    const unitX = x + groupWidth / 2 - unitWidth;
+                    text(layer, m.unit, unitX, baseline, unitSize, skin.unit);
+                    return {m, baseline, font, right: unitX - 3, width: width / 2 + groupWidth / 2 - unitWidth - 3};
+                });
+            });
+            return {body, corners};
         }
         if (card.type !== 'g') return {};
         const directionSize = 14, directionGap = 11;
         const side = textWidth('4.00g', directionSize, num) + directionGap + 14;
         const top = r.y + 42, chartBottom = bottom - 112;
         const radius = Math.min(r.w / 2 - side, (chartBottom - top) / 2), y = (top + chartBottom) / 2;
-        style.dial(layer, x, y, radius);
-        text(layer, '1g', x + radius * 0.4, y - radius * 0.65, 14, '#93afc7');
+        style.dial(layer, x, y, radius, skin);
+        text(layer, '1g', x + radius * 0.4, y - radius * 0.65, 14, skin.id === 'stock' ? '#93afc7' : skin.label);
         return {x, y, radius, totalY: bottom - 23, totalSize: sport ? 38 : 44, directionSize, directionGap};
     });
     const tyre = layout.columns.findIndex(c => c.type === 'tyres');
@@ -111,63 +140,58 @@ function staticLayer(cv, mode, config, draw) {
         }
     }
     const base = layer.d.slice();
-    rects.forEach((r, i) => {
-        style.accent(layer, r, sport, 1);
-        const plan = cards[i];
-        if (plan.radius) style.rings(layer, plan.x, plan.y, plan.radius, 1);
-    });
-    return {pixels: layer.d, base, cards, rects};
+    for (const plan of cards) {
+        if (plan.radius) style.rings(layer, plan.x, plan.y, plan.radius, 1, skin);
+    }
+    return {pixels: layer.d, base, cards};
 }
 
 function render(cv, data, config, draw) {
     const mode = data.mode === 'sport' ? 'sport' : 'road';
+    const skin = style.skinFor(config);
     const signature = JSON.stringify(config) + '/' + cv.w + 'x' + cv.h;
     if (!cache[mode] || cache[mode].signature !== signature) {
-        cache[mode] = Object.assign(staticLayer(cv, mode, config, draw), {signature});
+        cache[mode] = Object.assign(staticLayer(cv, mode, config, draw, skin), {signature});
     }
-    const {pixels, base, cards, rects} = cache[mode];
-    const anim = data.intro < 1 && style.motion(data.intro);
+    const {pixels, base, cards} = cache[mode];
+    const anim = data.intro < 1 && style.motion(data.intro, skin.id);
     cv.d.set(anim ? base : pixels);
     const sample = key => !data.valid ? null : key === 'gTotal'
         ? Number.isFinite(data.gLat) && Number.isFinite(data.gLong) ? Math.hypot(data.gLat, data.gLong) : null : data[key];
 
     config.modes[mode].columns.forEach((card, index) => {
-        const plan = cards[index], r = rects[index];
-        if (anim) style.accent(cv, r, mode === 'sport', anim.accent);
+        const plan = cards[index];
         if (card.type === 'data') {
-            for (const {m, x, baseline, numberRight, numberWidth, size, spread, barY, barWidth} of plan.readings) {
-                const value = sample(m.key), number = fmt(value, m.decimals), tint = style.tintFor(m.key, value, config);
+            for (const {m, barX, baseline, numberRight, numberWidth, size, barY, barWidth, barHeight} of plan.readings) {
+                const min = ['temp', 'pressure'].includes(m.kind) ? Math.max(0, m.min) : m.min;
+                const value = style.sweepValue(sample(m.key), min, m.max, anim);
+                const number = fmt(value, m.decimals), tint = style.tintFor(m.key, value, config, skin, anim);
                 let font = size;
                 while (textWidth(number, font, num) > numberWidth) font--;
-                text(cv, number, numberRight, baseline, font, anim ? style.opacity(tint, anim.ink) : tint, num);
-                if (!spread) continue;
-                const fraction = Number.isFinite(value) ? Math.max(0, Math.min(1, (value - m.min) / (m.max - m.min))) : null;
-                style.bar(cv, x, barY, barWidth, 5, fraction, tint, mode === 'sport', anim);
-                if (m.key === 'boost') cv.fillRect(Math.round(x - m.min / (m.max - m.min) * barWidth), barY - 2, 1, 9, '#8da9c2');
+                text(cv, number, numberRight, baseline, font, tint, num);
+                const scaleMin = anim ? min + (m.min - min) * anim.settle : m.min;
+                const level = style.fraction(anim && Number.isFinite(value) ? Number(number) : value, scaleMin, m.max);
+                style.bar(cv, barX, barY, barWidth, barHeight, level, tint, mode === 'sport', skin, anim);
             }
         } else if (card.type === 'tyres') {
-            const {top, row, size} = plan, both = card.pressure && card.temperature;
             wheels.forEach((wheel, i) => {
-                const x = r.x + r.w * (i % 2 ? 0.75 : 0.25), y = top + (Math.floor(i / 2) + 0.5) * row;
-                const pressure = style.tintFor('pressure' + wheel, sample('pressure' + wheel), config);
-                const temperature = style.tintFor('tyre' + wheel, sample('tyre' + wheel), config);
-                style.wheel(cv, plan.body, i, pressure, temperature, anim);
-                const readings = card.pressure ? ['pressure' + wheel] : [];
-                if (card.temperature) readings.push('tyre' + wheel);
-                readings.forEach((key, j) => {
-                    const m = metrics.get(key), value = sample(key), number = fmt(value, m.decimals);
-                    const baseline = y + (both ? (j === 0 ? -4 : size * 0.76) : size * 0.35);
-                    let font = j === 0 ? size : Math.round(size * 0.68);
-                    const unitSize = Math.max(14, Math.round(font * 0.4));
-                    while (textWidth(number, font, num) + textWidth(m.unit, unitSize) + 3 > r.w / 2 - 14) font--;
-                    const tint = key === 'tyre' + wheel ? temperature : pressure;
-                    draw.wheelReading(cv, number, m.unit, x, baseline, font, unitSize, 3, anim ? style.opacity(tint, anim.ink) : tint);
-                });
+                const pressure = style.sweepValue(sample('pressure' + wheel), 0, 3.2, anim);
+                const temperature = style.sweepValue(sample('tyre' + wheel), 0, 95, anim);
+                const p = style.tintFor('pressure' + wheel, pressure, config, skin, anim);
+                const t = style.tintFor('tyre' + wheel, temperature, config, skin, anim);
+                style.wheel(cv, plan.body, i, p, t, anim, skin);
+                for (const {m, baseline, font, right, width} of plan.corners[i]) {
+                    const isPressure = m.kind === 'pressure';
+                    const number = fmt(isPressure ? pressure : temperature, m.decimals);
+                    let size = font;
+                    while (textWidth(number, size, num) > width) size--;
+                    text(cv, number, right, baseline, size, isPressure ? p : t, num);
+                }
             });
         } else if (card.type === 'g') {
-            if (anim) style.rings(cv, plan.x, plan.y, plan.radius, anim.rings);
-            draw.gMeter(cv, data, plan, anim);
-        } else if (card.type === 'carplay' && data.carplayState === 'ready' && !anim && !data.introActive) {
+            if (anim) style.rings(cv, plan.x, plan.y, plan.radius, anim.rings, skin);
+            draw.gMeter(cv, data, plan, anim, skin);
+        } else if (card.type === 'carplay' && data.carplayState === 'ready' && (!anim || data.keepCarplay) && !data.introActive) {
             const {x, y, w, h} = plan.viewport;
             for (let row = y; row < y + h; row++) {
                 const start = (row * cv.w + x) * 4;
@@ -176,6 +200,6 @@ function render(cv, data, config, draw) {
         }
     });
     if (!data.valid) text(cv, data.stale ? 'DATA STALE' : 'NO DATA', cv.w - (mode === 'sport' ? 22 : 48), cv.h - 4,
-        14, '#ff4d45', {align: 'right', spacing: 1});
+        14, skin.id === 'stock' ? '#ff4d45' : skin.hot, {align: 'right', spacing: 1});
 }
 module.exports = { render, carplayViewport };

@@ -4,13 +4,14 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EventEmitter = require('events');
-const { ClusterRender } = require(path.resolve(process.env.IDRIVE_APPS || path.join(__dirname, '../idrive-apps'), 'native/cluster-render/js/cluster_render_client'));
-const { initial, ranges, sample, update } = require('./test-profiles');
+const { ClusterRender } = require('../../idrive-apps/native/cluster-render/js/cluster_render_client');
+const { initial, ranges, sample, update } = require('../../simulator/profiles');
 const { catalog, defaults, dataCard, tyreCard, geometry } = require('./settings');
-const canvas = require(path.resolve(process.env.IDRIVE7_APPS || path.join(__dirname, '../idrive7-apps'), 'kit/runtime/canvas'));
-const { Canvas } = canvas;
+const { Canvas } = require('../../idrive7-apps/kit/runtime/canvas');
 const { GHistory } = require('./g-history');
 const widget = require('./widget');
+const top = widget.transparentTop;
+const {SWEEP_MS} = require('../../framework/widgets/runtime');
 let tick, modeChanged, client, probe, exitCode, renders = 0;
 let probeWake, feedSocket, feedWake;
 let now = 10000, probeNow = 0, fixture, renderedSample;
@@ -105,7 +106,7 @@ const context = {
             if (fields.tasuModeStatus) fields.tasuModeStatus(0);
             return { shutdown: async () => {} };
         } };
-        if (name.endsWith('/canvas')) return canvas;
+        if (name.endsWith('/canvas')) return require('../../idrive7-apps/kit/runtime/canvas');
         return name.startsWith('./') ? require(path.join(__dirname, name)) : require(name);
     },
     Date: {now: () => now}, module: { exports: {} }, __dirname, Buffer, console: { log() {}, error(message) { warnings.push(message); } },
@@ -124,7 +125,7 @@ const context = {
     }
 };
 (async () => {
-    if (ranges) for (const {key} of catalog) {
+    for (const {key} of catalog) {
         assert(Number.isFinite(sample(update(initial, {demo:false}), 0)[key]), key + ' manual initial value');
         const values = [0, 5, 10, 30, 60].map(t => sample(initial, t)[key]);
         assert(values.every(Number.isFinite) && new Set(values).size > 1, key + ' changing demo values');
@@ -133,7 +134,7 @@ const context = {
             assert.equal(sample(update(initial, {[key]:ranges[key][0], demo:false}), 0)[key], ranges[key][0]);
         }
     }
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, './framework/widgets/runtime.js'), 'utf8'), context);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../framework/widgets/runtime.js'), 'utf8'), context);
     context.module.exports.run(__dirname, 'widget');
     for (let i = 0; i < 30 && !modeChanged; i++) await Promise.resolve();
     assert(modeChanged, 'shared runtime establishes mode subscription');
@@ -180,10 +181,10 @@ const context = {
             assert(client.layers.has(current), 'keep the old layer while the server readies the new one');
         }
         const layer = client.layers.get(ref);
-        const expectedLayout = mode === 1 ? [560, 125, 1120, 660] : [774, 170, 760, 556];
+        const expectedLayout = mode === 1 ? [560, 125 + top, 1120, 660 - top] : [774, 170 + top, 760, 556 - top];
         assert.deepStrictEqual([layer.opts.x, layer.opts.y, layer.opts.w, layer.opts.h], expectedLayout);
         assert.deepStrictEqual([layer.iw, layer.ih], expectedLayout.slice(2));
-        assert.equal(layer.opts.fps, mode === 1 ? 5 : 10);
+        assert.equal(layer.opts.fps, 10);
         assert(layer.have, 'replacement receives rendered pixels');
         client.layerState(ref, 'shown');
         current = ref;
@@ -216,7 +217,8 @@ const context = {
     expected[a + 1] ^= 0xFF;
     expected[b + 3] ^= 0xFF;
     expected[c] ^= 0xFF;
-    paint = cv => { cv.d[a + 1] ^= 0xFF; cv.d[b + 3] ^= 0xFF; cv.d[c] ^= 0xFF; };
+    const cropOffset = top * stride * 4;
+    paint = cv => { cv.d[cropOffset + a + 1] ^= 0xFF; cv.d[cropOffset + b + 3] ^= 0xFF; cv.d[cropOffset + c] ^= 0xFF; };
     tick();
     const dirty = client.uploads[client.uploads.length - 1];
     assert.strictEqual(dirty.ref, replacement.ref);
@@ -354,10 +356,11 @@ const context = {
         if (config) handlers.message({type:'widget-settings', config});
         modeChanged({statusDisplayInstrumentPackM: sport ? 2 : 1});
         const ref = client.uploads[0].ref, layer = client.layers.get(ref);
-        const control = new Canvas(layer.iw, layer.ih);
+        const control = new Canvas(layer.iw, layer.ih + top);
+        const cropped = () => Buffer.from(control.d.subarray(top * control.w * 4));
         const buckets = [];
         let lastBytes = 0, introPeak = 0, steadyPeak = 0;
-        assert.strictEqual(renderedSample, snapshot, 'before first appearance use the original snapshot');
+        assert.strictEqual(renderedSample.intro, 0, 'prewarm prepares the opening sweep frame');
         client.layerState(ref, 'shown');
         client.emit('target', 'widget1', 'shown');
         assert.equal(client.uploads.length, 1);
@@ -372,21 +375,21 @@ const context = {
                 client.emit('target', 'widget', 'shown');
                 assert.equal(renders, before, 'widget navigation never restarts the sweep');
             }
-            if (ms % step === 0) {
-                if (ms <= 1000) assert.equal(renderedSample.intro, ms / 1000);
+            if (ms <= SWEEP_MS || (ms - SWEEP_MS) % step === 0) {
+                if (ms <= SWEEP_MS) assert.equal(renderedSample.intro, ms / SWEEP_MS);
                 else assert.strictEqual(renderedSample, snapshot, 'steady state passes the original snapshot through');
                 // Reconstructing every normal draw also checks the final patch on the live layer.
-                widget.render(control, ms < 1000 ? Object.assign({}, snapshot, {intro:ms / 1000}) : snapshot, config);
-                assert(layer.image.equals(Buffer.from(control.d)), mode + ' patch reconstruction at ' + ms);
+                widget.render(control, ms < SWEEP_MS ? Object.assign({}, snapshot, {intro:ms / SWEEP_MS}) : snapshot, config);
+                assert(layer.image.equals(cropped()), mode + ' patch reconstruction at ' + ms);
             }
             // The first window includes the full prewarm upload and the target-shown patch.
             buckets.push(client.wireBytes - lastBytes);
             lastBytes = client.wireBytes;
             if (buckets.length > 10) buckets.shift();
             const bytes = buckets.reduce((a, b) => a + b, 0);
-            if (ms < 2000) introPeak = Math.max(introPeak, bytes);
+            if (ms < SWEEP_MS + 1000) introPeak = Math.max(introPeak, bytes);
             else steadyPeak = Math.max(steadyPeak, bytes);
-            assert(bytes <= 5500 * 1024, mode + ' ' + name + ' at ' + ms + ' ms: ' + bytes / 1024 + ' KiB/s');
+            assert(bytes < 5500 * 1024, mode + ' ' + name + ' at ' + ms + ' ms: ' + bytes / 1024 + ' KiB/s');
         }
         const before = client.wireBytes;
         for (let i = 0; i < 10; i++) tick();
@@ -413,7 +416,8 @@ const context = {
                 if (ms % step === 0 && ms < 900 && layer.image[0] !== ink[0]) deferred = true;
             }
             assert(deferred, 'excess traffic was coalesced');
-            assert(layer.image.equals(Buffer.from(control.clear([9, 0, 0, 255]).d)), 'latest pixels arrive after saturation');
+            control.clear([9, 0, 0, 255]);
+            assert(layer.image.equals(cropped()), 'latest pixels arrive after saturation');
             paint = () => {};
         }
         console.log(mode.toUpperCase() + ' ' + name + ' peak KiB/s: intro ' + (introPeak / 1024).toFixed(1) +
@@ -457,7 +461,7 @@ const context = {
     const road = Array.from(client.layers.entries())[0];
     assert.strictEqual(road[1].opts.target, 'arcade87');
     client.layerState(road[0], 'shown');
-    const alpha = (entry, v) => entry[1].image[(entry[1].iw * v.y + v.x) * 4 + 3];
+    const alpha = (entry, v) => entry[1].image[(entry[1].iw * (v.y - top) + v.x) * 4 + 3];
     const roadWindow = widget.carplayViewport('road', config);
     const roadCard = geometry('road', config.modes.road)[0];
     client.emit('target', 'arcade87', 'shown');
@@ -469,7 +473,7 @@ const context = {
     });
     feedSocket.state('ready', intro.revision);
     assert.equal(alpha(road, roadWindow), 255, 'matching ready during intro stays opaque');
-    now += 1000;
+    now += SWEEP_MS;
     tick(); tick();
     const live = feedSocket.layout();
     assert(!live.introActive && live.revision > intro.revision);
@@ -526,6 +530,9 @@ const context = {
     assert.equal(alpha(sportLayer, sportWindow), 255);
     feedSocket.state('ready', reconnected.revision);
     assert.equal(alpha(sportLayer, sportWindow), 0);
+    handlers.message({type:'widget-sweep'});
+    assert.strictEqual(feedSocket.layout().revision, reconnected.revision, 'preview does not renegotiate the live viewport');
+    assert.equal(alpha(sportLayer, sportWindow), 0, 'a manual sweep leaves the feed visible');
     client.emit('target', 'arcade87', 'offered');
     assert.equal(alpha(sportLayer, sportWindow), 255);
     assert.strictEqual(feedSocket.layout().visible, false);

@@ -1,5 +1,5 @@
 'use strict';
-const { nextObdInterval, obdSteps, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, copy, defaults, setCardType, capacity, resize, setPrimary } = require('./settings.js');
+const { THEMES, nextObdInterval, obdSteps, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, copy, defaults, setCardType, capacity, resize, setPrimary } = require('./settings.js');
 const modes = { road: '普通模式', sport: '运动模式' };
 const cardTypes = ['data', 'tyres', 'g', 'carplay'];
 const tyreFields = [['pressure', '显示胎压'], ['temperature', '显示胎温']];
@@ -17,9 +17,10 @@ const canAdjust = (t, key, delta) => {
 };
 
 class Menu {
-    constructor(config, save) {
+    constructor(config, save, previewSweep) {
         this.config = config;
         this.save = save;
+        this.previewSweep = previewSweep;
         this.mode = 'road';
         this.page = 'home';
         this.column = 0;
@@ -34,6 +35,8 @@ class Menu {
         await this.replace(next);
     }
     reset() { return this.replace(defaults()); }
+    setTheme(theme) { return this.change(c => { c.theme = theme; }); }
+    toggleIgnitionSweep() { return this.change(c => { c.ignitionSweep = !c.ignitionSweep; }); }
     setObdCoexistence(enabled) {
         return this.change(c => { c.obdCoexistence = enabled; });
     }
@@ -107,6 +110,7 @@ class Menu {
         if (page === 'thresholds') return '颜色阈值';
         if (page === 'metric') return '颜色阈值 / ' + orderedThresholds.find(m => m.key === metric).name;
         if (page === 'reset') return '恢复默认';
+        if (page === 'general') return '通用设置';
         return '87 Arcade 设置';
     }
 
@@ -121,11 +125,20 @@ class Menu {
         if (page === 'home') return [
             ...Object.keys(modes).map(key => row(modes[key], () => { this.mode = key; this.page = 'layout'; }, config.modes[key].columns.length + ' 栏')),
             row('颜色阈值', go('thresholds'), Object.keys(config.thresholds).length + ' 项开启'),
-            row('OBD 采集模式', () => this.setObdCoexistence(!enabled), obdModes[Number(enabled)].label),
-            ...(enabled ? obdSteps.filter(d => nextObdInterval(config.obdIntervalMs, d) !== config.obdIntervalMs)
-                .map(d => row((d > 0 ? '+' : '') + d, () => this.adjustObdInterval(d), config.obdIntervalMs + ' ms')) : []),
+            row('通用设置', go('general')),
             row('恢复默认', go('reset'))
         ];
+        if (page === 'general') {
+            const theme = THEMES.findIndex(t => t.id === config.theme);
+            return [back,
+                row('仪表皮肤', () => this.setTheme(THEMES[(theme + 1) % THEMES.length].id), THEMES[theme].zh),
+                row('点火扫表', () => this.toggleIgnitionSweep(), config.ignitionSweep ? '开' : '关'),
+                row('预览扫表', () => this.previewSweep()),
+                row('OBD 采集模式', () => this.setObdCoexistence(!enabled), obdModes[Number(enabled)].label),
+                ...(enabled ? obdSteps.filter(d => nextObdInterval(config.obdIntervalMs, d) !== config.obdIntervalMs)
+                    .map(d => row((d > 0 ? '+' : '') + d, () => this.adjustObdInterval(d), config.obdIntervalMs + ' ms')) : [])
+            ];
+        }
         if (page === 'reset') return [back, row('确认恢复默认', async () => { await this.reset(); this.page = 'home'; }, '所有设置')];
         if (page === 'layout') return [back,
             ...[1, 2, 3].map(n => row(n + ' 栏', () => this.size(mode, n), layout.columns.length === n ? '已选' : '')),

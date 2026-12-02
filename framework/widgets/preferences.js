@@ -29,7 +29,7 @@ function createStore(file, schema) {
         subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
     };
 }
-function serve(store, socketPath) {
+function serve(store, socketPath, previewSweep) {
     if (fs.existsSync(socketPath)) fs.unlinkSync(socketPath);
     const server = net.createServer({allowHalfOpen: true}, socket => {
         let body = '';
@@ -39,6 +39,12 @@ function serve(store, socketPath) {
         socket.on('end', () => {
             try {
                 const message = JSON.parse(body);
+                if (message.type === 'action') {
+                    if (message.action !== 'preview-sweep' || !previewSweep) throw Error('Unsupported settings action');
+                    previewSweep();
+                    socket.end(JSON.stringify({ok: true}) + '\n');
+                    return;
+                }
                 const config = message.config === undefined ? store.get() : store.save(message.config, message);
                 socket.end(JSON.stringify({config, revision: store.revision}) + '\n');
             } catch (e) {

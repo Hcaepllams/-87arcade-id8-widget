@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import uuid
 import zlib
 
@@ -18,14 +19,14 @@ from fontTools.ttLib import TTFont
 from PIL import Image, ImageChops, ImageOps
 
 HERE = Path(__file__).resolve().parent
-UPSTREAM = Path(os.environ.get('MGU_STORE', HERE.parents[1] / 'mgu-store')).resolve()
+UPSTREAM = HERE.parents[1] / 'mgu-store'
 TEMPLATE = UPSTREAM / 'apps/robertn_store/robertn_store@0.9.27'
 APP_ID = 'arcade_settings'
-VERSION = '0.2.0'
+VERSION = '0.2.1'
 TREE = HERE / f'{APP_ID}@{VERSION}'
 SOURCE = HERE / 'src'
-KIT = Path(os.environ.get('IDRIVE7_APPS', HERE.parents[1] / 'idrive7-apps')).resolve() / 'kit'
-DASHBOARD = Path(os.environ.get('DASHBOARD_DIR', HERE.parent)).resolve()
+KIT = HERE.parents[1] / 'idrive7-apps/kit'
+DASHBOARD = HERE.parent / 'club-dashboard'
 ROWS = 16
 
 
@@ -39,13 +40,22 @@ def uid(name):
 
 
 def vendor_kit():
-    # record.js already includes the settings renderer's picture protocol.
-    source = (KIT / 'runtime/canvas.js').read_text()
-    # The source linker resolves local modules by explicit .js basename.
-    for required, substitute in [('record', 'record'), ('canvas', 'canvas'),
-                                 ('fonts', 'font'), ('i18n', 'font')]:
-        source = source.replace(f"require('./{required}')", f"require('./{substitute}.js')")
-    (SOURCE / 'canvas.js').write_text(source)
+    # The settings renderer client owns its layer-mode and RHMI fallback negotiation.
+    for name in ['record', 'canvas']:
+        original = KIT / 'runtime' / f'{name}.js'
+        if name == 'record':
+            with tempfile.TemporaryDirectory() as directory:
+                patched = Path(directory) / original.name
+                subprocess.run(['patch', '-s', '-o', str(patched), str(original),
+                                str(HERE / 'record-picture.patch')], check=True)
+                source = patched.read_text()
+        else:
+            source = original.read_text()
+        # The source linker resolves local modules by explicit .js basename.
+        for required, substitute in [('record', 'record'), ('canvas', 'canvas'),
+                                     ('fonts', 'font'), ('i18n', 'font')]:
+            source = source.replace(f"require('./{required}')", f"require('./{substitute}.js')")
+        (SOURCE / f'{name}.js').write_text(source)
 
 
 def bake_font():
@@ -68,8 +78,9 @@ def bake_font():
     assert face['atlasH'] <= 1024
     assert set(face['glyphs']) == set(map(ord, chars))
     assert all(g[2] and g[3] for code, g in face['glyphs'].items() if code != 32)
+    alpha = face['alpha']
     atlas = {'family': 'arcade-settings-cjk', 'source': font.name,
-             'cacheKey': hashlib.sha256(face['alpha'].encode()).hexdigest()[:16], 'sizes': [face]}
+             'cacheKey': hashlib.sha256(alpha.encode()).hexdigest()[:16], 'sizes': [face]}
     payload = json.dumps(atlas, separators=(',', ':')) + '\n'
     (SOURCE / 'font-cjk.json').write_text(payload)
     (SOURCE / 'font-atlas.js').write_text("'use strict';\nmodule.exports = " + payload.rstrip() + ';\n')
@@ -101,6 +112,12 @@ def bake_wordmark():
     (SOURCE / 'logo-asset.js').write_text(
         "'use strict';\nconst zlib = require('zlib');\n"
         f"module.exports = {{ id: 87, w: 212, h: 89, data: zlib.inflateSync(Buffer.from('{data}', 'base64')) }};\n")
+
+
+if sys.argv[1:] == ['--font-only']:
+    shutil.copyfile(DASHBOARD / 'settings.js', SOURCE / 'settings.js')
+    bake_font()
+    sys.exit(0)
 
 
 pkg = json.loads((TEMPLATE / 'package.json').read_text())

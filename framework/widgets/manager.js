@@ -25,7 +25,7 @@ for (const id of fs.readdirSync(appsRoot).sort()) {
         const store = createStore(state + '.json', require(path.join(directory, manifest.preferences)));
         store.subscribe(config => child.send({type: 'widget-settings', config}));
         child.send({type: 'widget-settings', config: store.get()});
-        const server = serve(store, state + '.sock');
+        const server = serve(store, state + '.sock', () => child.send({type: 'widget-sweep'}));
         server.on('error', e => { console.error(e.stack); process.exit(1); });
         preferenceServers.push(server);
     }

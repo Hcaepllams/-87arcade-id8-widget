@@ -1,5 +1,11 @@
 "use strict";
 // One schema shared by the native settings app, widget and offline workbench.
+const THEMES = [
+    {id: 'stock', zh: '原厂 M', en: 'Stock M', description: '冰蓝与绯红机械仪表'},
+    {id: 'cyber', zh: '赛博液晶', en: 'Cyber LCD', description: '青色扫描纹与分段液晶'},
+    {id: 'mecha', zh: '机甲战术', en: 'Mecha HUD', description: '琥珀切角与双轨标尺'},
+    {id: 'aerogp', zh: '未来方程式', en: 'Aero GP', description: '青金双翼与推进能量槽'}
+];
 const groups = [
     { id: 'temp', name: '温度' },
     { id: 'pressure', name: '压力' },
@@ -67,7 +73,7 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const dataCard = keys => ({ type: 'data', metrics: keys.slice() });
 const tyreCard = () => ({ type: 'tyres', pressure: true, temperature: true });
 function defaults() {
-    return { version: 2, obdCoexistence: false, obdIntervalMs: OBD_INTERVAL.default, modes: {
+    return { version: 2, theme: 'stock', ignitionSweep: true, obdCoexistence: false, obdIntervalMs: OBD_INTERVAL.default, modes: {
         road: { primary: null, hidden: [], columns: [dataCard(['oil', 'coolant', 'gearbox', 'iat']), tyreCard(), dataCard(['oilPressure', 'fuelRail', 'boost'])] },
         sport: { primary: 1, hidden: [], columns: [tyreCard(), { type: 'g' }, dataCard(['oil', 'coolant', 'gearbox', 'iat', 'oilPressure', 'fuelRail', 'boost'])] }
     }, thresholds: { oil: copy(thresholdCatalog[0].default), coolant: copy(thresholdCatalog[1].default) } };
@@ -163,6 +169,8 @@ function migrate(raw) {
     if (!validObdInterval(interval)) throw Error('OBD 采集间隔无效');
     const value = raw.version === 2 ? Object.assign({}, raw) : copy(raw);
     Object.assign(value, {
+        theme: raw.theme === undefined ? 'stock' : raw.theme,
+        ignitionSweep: raw.ignitionSweep === undefined ? true : raw.ignitionSweep,
         obdCoexistence: hasMode ? raw.obdMode !== 'standard' : obdCoexistence, obdIntervalMs: interval
     });
     delete value.obdMode;
@@ -199,7 +207,9 @@ function validate(raw) {
     const value = migrate(raw);
     if (!object(value) || value.version !== 2) throw Error('设置版本不支持');
     if (!object(value.modes) || !object(value.thresholds)) throw Error('设置格式不正确');
-    const out = {version: 2, obdIntervalMs: value.obdIntervalMs, obdCoexistence: value.obdCoexistence, modes: {}, thresholds: {}};
+    if (!THEMES.some(theme => theme.id === value.theme)) throw Error('仪表皮肤无效');
+    if (typeof value.ignitionSweep !== 'boolean') throw Error('点火扫表设置必须为布尔值');
+    const out = {version: 2, theme: value.theme, ignitionSweep: value.ignitionSweep, obdIntervalMs: value.obdIntervalMs, obdCoexistence: value.obdCoexistence, modes: {}, thresholds: {}};
     function metrics(keys) {
         if (!Array.isArray(keys) || keys.length > catalog.length || new Set(keys).size !== keys.length || keys.some(key => !byKey.has(key))) throw Error('数据项目无效');
         return keys.slice();
@@ -243,4 +253,4 @@ function validate(raw) {
     }
     return out;
 }
-module.exports = { OBD_INTERVAL, obdSteps, nextObdInterval, validObdInterval, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, defaults, copy, dataCard, tyreCard, geometry, capacity, color, migrate, validate, resize, setPrimary, switchCardType, setCardType };
+module.exports = { THEMES, OBD_INTERVAL, obdSteps, nextObdInterval, validObdInterval, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, defaults, copy, dataCard, tyreCard, geometry, capacity, color, migrate, validate, resize, setPrimary, switchCardType, setCardType };

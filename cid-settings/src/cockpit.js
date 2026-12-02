@@ -1,7 +1,7 @@
 'use strict';
 const logo = require('./logo-asset.js');
 const { Recorder, setImage } = require('./record.js');
-const { nextObdInterval, obdSteps, obdModes, catalog, kinds, capacity, carplayDescription, carplayMoveHint } = require('./settings.js');
+const { THEMES, nextObdInterval, obdSteps, obdModes, catalog, kinds, capacity, carplayDescription, carplayMoveHint } = require('./settings.js');
 const { modes, cardTypes, tyreFields, metrics, orderedThresholds, columnName, range, canAdjust } = require('./menu.js');
 
 setImage(logo.id, logo.w, logo.h, logo.data);
@@ -173,7 +173,7 @@ class Cockpit {
         if (menu) {
             const layout = menu.config.modes[this.page];
             const summary = layout ? layout.columns.length + ' 栏 · ' + (layout.primary === null ? '等宽' :
-                (layout.primary + 1) + ' 栏主视图') : this.page === 'general' ? '全局采集配置' :
+                (layout.primary + 1) + ' 栏主视图') : this.page === 'general' ? '' :
                 Object.keys(menu.config.thresholds).length + ' 项已开启';
             this.text(summary, cx + cw, 58, 22, C.sub, 'right');
             if (this.page === 'general') this.general(menu, cx, cw);
@@ -198,29 +198,41 @@ class Cockpit {
     }
 
     general(menu, x, w) {
-        const { obdCoexistence, obdIntervalMs } = menu.config;
-        const selected = obdModes[Number(obdCoexistence)];
+        const { theme, ignitionSweep, obdCoexistence, obdIntervalMs } = menu.config;
+        const skin = THEMES.find(item => item.id === theme);
+        const selected = obdModes[Number(obdCoexistence)], half = (w - 16) / 2;
         this.region = 'left';
-        this.text('OBD 采集模式', x, 150, 32);
+        this.text('仪表皮肤', x, 140, 29);
+        this.text(skin.description, x + w, 140, 22, C.sub, 'right');
+        this.segments(THEMES.map(item => ['theme:' + item.id, item.zh, () => {
+            if (item !== skin) return menu.setTheme(item.id);
+        }, item === skin]), x, 155, w, 60);
+        this.surface(x, 233, half, 64, 14, quiet);
+        this.text('点火扫表', x + 23, 273, 24);
+        this.text(ignitionSweep ? '开' : '关', x + half - 108, 273, 21, C.sub, 'right');
+        this.toggle(x + half - 92, 246, ignitionSweep);
+        this.target('ignition-sweep', x, 233, half, 64, () => menu.toggleIgnitionSweep());
+        this.button('preview-sweep', '预览扫表', x + half + 16, 233, half, 64, () => menu.previewSweep());
+
+        this.line(x, 324, w);
+        this.text('OBD 采集模式', x, 370, 29);
         this.segments(obdModes.map(mode => ['obd-mode:' + mode.id, mode.label,
-            () => menu.setObdCoexistence(mode.id === 'coex'), mode === selected]), x, 178, w, 72);
-        this.surface(x, 289, w, 315);
-        this.text(selected.label, x + 32, 351, 32);
-        this.text(selected.description, x + 32, 399, 23, C.sub);
+            () => menu.setObdCoexistence(mode.id === 'coex'), mode === selected]), x, 385, w, 56);
+        this.surface(x, 460, w, 156);
+        const left = x + 24, right = x + w / 2, width = (w / 2 - 48) / 4;
+        this.text(selected.description, left, 496, 21, C.sub);
         if (obdCoexistence) {
-            const left = x + w / 2, width = (w / 2 - 64) / 4;
-            this.text(obdIntervalMs + ' ms', left, 351, 32);
+            this.text(obdIntervalMs + ' ms', x + w - 24, 496, 24, C.text, 'right');
             obdSteps.forEach((delta, i) => this.button('obd-step:' + delta, (delta > 0 ? '+' : '') + delta,
-                left + i * (width + 8), 367, width, 56, nextObdInterval(obdIntervalMs, delta) !== obdIntervalMs ?
+                right + i * (width + 8), 519, width, 52, nextObdInterval(obdIntervalMs, delta) !== obdIntervalMs ?
                     () => menu.adjustObdInterval(delta) : null));
         }
-        this.line(x + 32, 438, w - 64);
         [['采集间隔', ((obdCoexistence ? obdIntervalMs : 100) / 1000).toFixed(2) + ' s'],
             ['撞车显示', '立即 --'], ['错峰退让', obdCoexistence ? '开启' : '常规']]
             .forEach(([label, value], i) => {
-                const left = x + 32 + i * (w - 64) / 3;
-                this.text(label, left, 490, 22, C.sub);
-                this.text(value, left, 554, 44);
+                const col = left + i * (w / 2 - 36) / 3;
+                this.text(label, col, 542, 19, C.sub);
+                this.text(value, col, 580, 29);
             });
     }
 

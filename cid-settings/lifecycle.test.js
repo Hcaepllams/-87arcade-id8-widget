@@ -1,7 +1,7 @@
 'use strict';
 const { obdModes } = require('./src/settings');
 const assert = require('assert'), fs = require('fs'), vm = require('vm'), EventEmitter = require('events');
-const { catalog, defaults, copy, validate, carplayDescription, carplayMoveHint } = require('../settings');
+const { catalog, defaults, copy, validate, carplayDescription, carplayMoveHint } = require('../club-dashboard/settings');
 const { Canvas } = require('./src/canvas');
 const logo = require('./src/logo-asset');
 const { createHash } = require('crypto');
@@ -10,12 +10,12 @@ const { RenderClient } = require('./src/renderd');
 const { Menu, orderedThresholds } = require('./src/menu');
 const { Cockpit, placement, claims, CLAIMS } = require('./src/cockpit');
 
-assert.equal(fs.readFileSync(__dirname + '/src/settings.js', 'utf8'), fs.readFileSync(__dirname + '/../settings.js', 'utf8'),
+assert.equal(fs.readFileSync(__dirname + '/src/settings.js', 'utf8'), fs.readFileSync(__dirname + '/../club-dashboard/settings.js', 'utf8'),
     'Run build.py to refresh the native settings model');
 
 let uploads = 0;
 const components = new Map(), written = [];
-let app, config = defaults(), revision = 0, saves = 0, opened, rejectSave;
+let app, config = defaults(), revision = 0, saves = 0, previews = 0, opened, rejectSave;
 const state = new EventEmitter();
 state.updateResources = async () => {};
 function component(name) {
@@ -67,7 +67,11 @@ vm.runInNewContext(fs.readFileSync(__dirname + '/src/main.js', 'utf8'), {
         if (name === 'oap-sdk/src/core/OnlineApp.js') return Sdk;
         if (name === 'oap-sdk/src/logging/logging') return { getSDKLogger: () => ({ info() {}, warn() {}, error() {} }) };
         if (name === './renderd.js') return { RenderClient: RendererWithTestTransport };
-        if (name === './client.js') return { request: async (next, _, {expectedRevision}) => {
+        if (name === './client.js') return { request: async (next, _, {expectedRevision, action}) => {
+            if (action === 'preview-sweep') {
+                previews++;
+                return {ok: true};
+            }
             if (next) {
                 if (rejectSave) throw Error('settings backend rejected write');
                 if (expectedRevision !== revision) throw Object.assign(Error('conflict'), {status: 409, config: copy(config), revision});
@@ -238,11 +242,23 @@ function checkResponsiveControls(width) {
     assert.equal(component('row0').cells.PrimaryText, '普通模式');
     assert.equal(component('row0').cells.FrequencyText, '3 栏');
     assert(component('row0').cells.FrequencyVisible);
-    assert.equal(component('row3').cells.PrimaryText, 'OBD 采集模式');
-    assert.equal(component('row3').cells.FrequencyText, '标准 100ms');
+    assert.equal(component('row3').cells.PrimaryText, '通用设置');
+    await row('通用设置');
+    assert.equal(component('row1').cells.FrequencyText, '原厂 M');
+    await row('仪表皮肤');
+    assert.equal(config.theme, 'cyber');
+    assert.equal(component('row1').cells.FrequencyText, '赛博液晶');
+    await row('点火扫表');
+    assert.strictEqual(config.ignitionSweep, false);
+    const rhmiRevision = revision;
+    await row('预览扫表');
+    assert.equal(previews, 1);
+    assert.equal(revision, rhmiRevision);
+    assert.equal(component('row4').cells.FrequencyText, '标准 100ms');
     await row('OBD 采集模式');
     assert.strictEqual(config.obdCoexistence, true);
-    assert.equal(component('row3').cells.FrequencyText, '外设共存');
+    assert.equal(component('row4').cells.FrequencyText, '外设共存');
+    await row('返回');
     await row('普通模式');
     await row('第 1 栏');
     assert.equal(component('SettingsTitle').cells.Text, '普通模式 / 第 1 栏 · 数据卡片');
@@ -390,18 +406,23 @@ function checkResponsiveControls(width) {
     const intervals = [];
     const cockpitText = app.cockpit.text;
     app.cockpit.text = function(label, x, y, size, ...style) {
-        if (size === 44) intervals.push(label);
+        if (size === 29 && label !== '仪表皮肤' && label !== 'OBD 采集模式') intervals.push(label);
         return cockpitText.call(this, label, x, y, size, ...style);
     };
     await tap('tab:general');
     await knob(0, 0, 7);
+    assert.equal(app.cockpit.focus, 'theme:stock');
+    await tap('theme:aerogp');
+    assert.equal(config.theme, 'aerogp');
+    const ignitionBefore = config.ignitionSweep;
+    await tap('ignition-sweep');
+    assert.strictEqual(config.ignitionSweep, !ignitionBefore);
+    const gpuRevision = revision;
+    await tap('preview-sweep');
+    assert.equal(previews, 2);
+    assert.equal(revision, gpuRevision);
     for (const [i, mode] of obdModes.entries()) {
-        const key = 'obd-mode:' + mode.id;
-        if (i) await knob(i);
-        assert.equal(app.cockpit.focus, key);
-        await knob(i, 1);
-        await knob(i);
-        await tap(key);
+        await tap('obd-mode:' + mode.id);
         assert.strictEqual(config.obdCoexistence, i !== 0);
         assert.deepStrictEqual(intervals.slice(-3), [i ? '0.48 s' : '0.10 s', '立即 --', i ? '开启' : '常规']);
     }

@@ -1,9 +1,9 @@
 "use strict";
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), cp = require('child_process');
 const schema = require('./settings');
-const { createStore, serve } = require('./framework/widgets/preferences');
-const { request } = require('./cid-settings/src/client');
-const { Menu } = require('./cid-settings/src/menu');
+const { createStore, serve } = require('../../framework/widgets/preferences');
+const { request } = require('../club-settings/src/client');
+const { Menu } = require('../club-settings/src/menu');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = path.join(dir,'settings.json'), sock = path.join(dir,'settings.sock');
 (async()=>{
     const initial = schema.defaults(); schema.validate(initial);
@@ -12,6 +12,11 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     const oldV2 = schema.copy(initial);
     delete oldV2.obdIntervalMs;
     delete oldV2.obdCoexistence;
+    delete oldV2.theme;
+    delete oldV2.ignitionSweep;
+    assert.deepStrictEqual(schema.THEMES.map(theme => theme.id), ['stock', 'cyber', 'mecha', 'aerogp']);
+    assert.throws(() => schema.validate(Object.assign({}, initial, {theme: 'unknown'})), /仪表皮肤/);
+    assert.throws(() => schema.validate(Object.assign({}, initial, {ignitionSweep: 0})), /点火扫表/);
     assert.deepStrictEqual(schema.validate(oldV2), initial);
     assert.strictEqual(schema.migrate(oldV2).obdCoexistence, false);
     assert.deepStrictEqual(schema.groups.map(g => g.id), ['temp', 'pressure', 'perf', 'tyre']);
@@ -145,21 +150,36 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     }
     schema.validate(carplayConfig);
     const store = createStore(file,schema), updates=[];store.subscribe(v=>updates.push(v));
-    const server = process.argv.includes('--no-socket') ? null : serve(store, sock);
+    let previews = 0;
+    const server = process.argv.includes('--no-socket') ? null : serve(store, sock, () => { previews++; });
     const send = server ? next => request(next, sock) : async next => next === undefined ? store.get() : store.save(next);
     try {
         if (server) await new Promise((resolve, reject) => {server.once('listening', resolve);server.once('error', reject);});
         const config=await send(); config.modes.road.columns=[schema.dataCard(['oil']),{type:'g'}];config.modes.road.primary=0;
         config.thresholds.boost={low:0,high:1.6};
+        config.theme = 'mecha';
+        config.ignitionSweep = false;
         const start=Date.now();const saved=await send(config);const elapsed=Date.now()-start;
         assert.deepStrictEqual(saved,config);assert.equal(updates.length,1);assert.deepStrictEqual(updates[0],saved);
-        const fromProcess=JSON.parse(cp.execFileSync(process.execPath,['-e',"const s=require(process.argv[1]);const p=require(process.argv[2]);console.log(JSON.stringify(p.createStore(process.argv[3],s).get()))",path.resolve(__dirname,'settings.js'),path.resolve(__dirname,'./framework/widgets/preferences.js'),file],{encoding:'utf8'}));
+        const fromProcess=JSON.parse(cp.execFileSync(process.execPath,['-e',"const s=require(process.argv[1]);const p=require(process.argv[2]);console.log(JSON.stringify(p.createStore(process.argv[3],s).get()))",path.resolve(__dirname,'settings.js'),path.resolve(__dirname,'../../framework/widgets/preferences.js'),file],{encoding:'utf8'}));
         assert.deepStrictEqual(fromProcess,saved,'a separate process reloads both mode layouts and thresholds');
         const collapsed=schema.copy(saved);schema.resize(collapsed.modes.road,1);await send(collapsed);
         const reopened=createStore(file,schema).get();schema.resize(reopened.modes.road,2);assert.deepStrictEqual(reopened.modes.road.columns,saved.modes.road.columns);await send(saved);
         const before=fs.readFileSync(file,'utf8'), events=updates.length;
+        if (server) {
+            const revision = store.revision;
+            assert.deepStrictEqual(await request(undefined, sock, {action: 'preview-sweep'}), {ok: true});
+            assert.strictEqual(previews, 1);
+            await request(undefined, sock, {action: 'invalid'}).then(() => assert.fail('action accepted'), e => {
+                assert(/Unsupported settings action/.test(e.message));
+            });
+            assert.strictEqual(store.revision, revision);
+            assert.strictEqual(updates.length, events);
+            assert.strictEqual(fs.readFileSync(file, 'utf8'), before);
+        }
         const invalid=schema.copy(saved);invalid.thresholds.oil={low:130,high:90};
-        await assert.rejects(send(invalid),/机油温度 的低阈值必须低于高阈值/);assert.equal(fs.readFileSync(file,'utf8'),before);assert.equal(updates.length,events);
+        await send(invalid).then(() => assert.fail('invalid threshold accepted'),
+            e => assert(/机油温度 的低阈值必须低于高阈值/.test(e.message)));assert.equal(fs.readFileSync(file,'utf8'),before);assert.equal(updates.length,events);
         const crowded=schema.copy(saved);crowded.modes.sport.columns=[schema.dataCard(schema.catalog.map(m=>m.key)),{type:'g'},schema.tyreCard()];
         assert.deepStrictEqual(store.save(crowded).modes.sport.columns[0].metrics, full);
         assert.throws(()=>store.save(Object.assign({},saved,{version:3})),/版本/);
@@ -193,7 +213,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
             const flush = () => store.save(newest, {expectedRevision, afterWriteId: 'first'});
             if (newestFirst) {
                 flush();
-                assert.throws(saveFirst, {status: 409});
+                assert.throws(saveFirst, e => e.status === 409);
             } else {
                 saveFirst();
                 flush();
@@ -201,17 +221,19 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
             assert.deepStrictEqual(store.get(), newest);
         }
         store.save(first);
-        assert.throws(() => store.save(newest, {expectedRevision: store.revision - 1, afterWriteId: 'first'}), {status: 409});
+        assert.throws(() => store.save(newest, {expectedRevision: store.revision - 1, afterWriteId: 'first'}), e => e.status === 409);
         assert.equal(store.revision, baseline + 4);
         assert.equal(createStore(file, schema).revision, store.revision, 'revision survives restart');
         if (server) {
             const snapshot = await request(undefined, sock, {withRevision: true});
             assert.equal(snapshot.revision, store.revision);
-            await assert.rejects(request(newest, sock, {expectedRevision: baseline}), {
-                status: 409, revision: snapshot.revision, config: first
+            await request(newest, sock, {expectedRevision: baseline}).then(() => assert.fail('outdated revision accepted'), e => {
+                assert.strictEqual(e.status, 409);
+                assert.strictEqual(e.revision, snapshot.revision);
+                assert.deepStrictEqual(e.config, first);
             });
         }
-        console.log('PASS: v2 catalog, v1 disk migration, layout and primary restore, thresholds, native menu, atomic save and revision conflicts' + (server ? ', Unix socket' : ''));
+        console.log('PASS: themes, ignition preference, preview action, v2 catalog, v1 disk migration, layout and primary restore, thresholds, native menu, atomic save and revision conflicts' + (server ? ', Unix socket' : ''));
         if (server) console.log('Measured local save + socket reply: '+elapsed+' ms');
-    }finally{if (server && server.listening) await new Promise(resolve=>server.close(resolve));fs.rmSync(dir,{recursive:true,force:true});}
+    }finally{if (server && server.listening) await new Promise(resolve=>server.close(resolve));fs.readdirSync(dir).forEach(name => fs.unlinkSync(path.join(dir, name)));fs.rmdirSync(dir);}
 })().catch(e=>{console.error(e);process.exitCode=1;});

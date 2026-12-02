@@ -1,12 +1,11 @@
 "use strict";
 const assert = require('assert');
-const path = require('path');
-const { Canvas } = require(path.resolve(process.env.IDRIVE7_APPS || path.join(__dirname, '../idrive7-apps'), 'kit/runtime/canvas'));
+const { Canvas } = require('../../idrive7-apps/kit/runtime/canvas');
 const { render } = require('./render');
 const { carplayViewport } = require('./widget');
 const { text, textWidth } = require('./font-draw');
 const { defaults, geometry, capacity, dataCard, tyreCard, catalog, validate } = require('./settings');
-const { initial, sample } = require('./test-profiles');
+const { initial, sample } = require('../../simulator/profiles');
 const { GHistory } = require('./g-history');
 const labelAtlas = require('./assets/fonts/arcade-label.json');
 for (const face of labelAtlas.sizes) for (const ch of 'CARPLAYWAITING') assert(face.glyphs[ch.charCodeAt(0)]);
@@ -116,7 +115,7 @@ for (const mode of ['road', 'sport']) {
         assert.equal(staticText.length, count * 2);
         assert.equal(ops.filter(([kind]) => kind === 'card').length, 3);
         assert.equal(ops.filter(op => op[0] === 'fill' && op[5] === '#ffffff14').length, count - 3, 'one divider between compact rows');
-        assert.equal(ops.filter(([kind]) => kind === 'panel').length, 0, 'compact rows have no bars');
+        assert.equal(ops.filter(op => op[0] === 'panel' && op[6] === '#151922').length, count, 'compact rows each have a cached track');
         assert(!ops.some(([kind]) => kind === 'mark'), 'wordmark leaves the full middle card clear');
         const rects = geometry(mode, layout);
         let i = 0;
@@ -261,7 +260,7 @@ for (const mode of ['road', 'sport']) {
     render(display.cv, data, config);
     const capsules = display.ops.filter(op => op[0] === 'panel' && op[3] < 6);
     assert.deepStrictEqual(capsules.map(op => op[6]), ['#c8d3e3', '#56b8ff', '#f0b05c', '#ff423d']);
-    render(display.cv, Object.assign({}, data, {intro:0.4}), config);
+    render(display.cv, Object.assign({}, data, {intro:0.24}), config);
     const glow = display.ops.filter(op => op[0] === 'panel' && op[3] < 6).slice(-4).map(op => parseInt(op[6].slice(7), 16));
     assert(glow[0] > glow[1] && glow[1] > glow[2] && glow[2] === glow[3], 'front axle lights before rear');
 }
@@ -274,14 +273,16 @@ for (const mode of ['road', 'sport']) {
     render(display.cv, data, config);
     const track = display.ops.find(op => op[0] === 'panel' && op[6] === '#151922');
     const tick = () => display.ops.filter(op => op[0] === 'fill' && op[3] === 2 && op[4] === 9 && op[5] === '#ffffff').pop();
-    const liveX = tick()[1];
-    for (const t of [0.1, 0.45, 0.85]) {
+    for (const [time, expected] of [[0, '0.00'], [0.48, '3.00'], [0.99, '0.55']]) {
         display.ops.length = 0;
-        render(display.cv, Object.assign({}, data, {intro:t}), config);
-        assert.equal(tick()[1], t === 0.1 ? track[1] : t === 0.45 ? track[1] + track[3] - 2 : liveX);
+        display.liveText.length = 0;
+        render(display.cv, Object.assign({}, data, {intro:time}), config);
+        assert(display.liveText.some(([s]) => s === expected), 'boost digits follow the sweep');
+        if (time < 0.5) assert.equal(tick()[1], time === 0 ? track[1] : track[1] + track[3] - 2);
+        if (time === 0.48) assert(display.liveText.filter(([s]) => s === '1.50g').length === 5);
         const arcs = display.ops.filter(op => op[0] === 'arc' && ['#323b4c', '#7a869c'].includes(op[7]));
-        assert.equal(arcs.length, t === 0.1 ? 0 : 2);
-        assert(arcs.every(op => op[5] === 0 && (t === 0.85 ? op[6] === 360 : op[6] > 0 && op[6] < 360)));
+        assert.equal(arcs.length, time === 0 ? 0 : 2);
+        assert(arcs.every(op => op[5] === 0 && op[6] === 360));
     }
     for (const count of [1, 3]) {
         layout.columns = Array.from({length:count}, () => tyreCard());
@@ -292,7 +293,7 @@ for (const mode of ['road', 'sport']) {
         for (let i = 0; i < count; i++) {
             const front = capsules[i * 4], rear = capsules[i * 4 + 3];
             const scale = front[3] / 5, centerY = front[2] + 26 * scale;
-            for (const reading of tyre.liveText.slice(i * 16, (i + 1) * 16)) {
+            for (const reading of tyre.liveText.slice(i * 8, (i + 1) * 8)) {
                 text({_blit(atlas, sx, sy, w, h, x, y, k) {
                     assert(x + w * k < front[1] || x > rear[1] + rear[3] ||
                         y + h * k < centerY - 38 * scale || y > centerY + 38 * scale,
@@ -305,7 +306,7 @@ for (const mode of ['road', 'sport']) {
 
 for (const mode of ['road', 'sport']) {
     const config = defaults(), sport = mode === 'sport', cv = new Canvas(sport ? 760 : 1120, sport ? 556 : 660);
-    const data = sample(Object.assign({}, initial, {mode}), 3), steps = sport ? 10 : 5;
+    const data = sample(Object.assign({}, initial, {mode}), 3), steps = 14;
     render(cv, data, config);
     const steady = Buffer.from(cv.d);
     let previous, renderMs = 0;
@@ -315,8 +316,8 @@ for (const mode of ['road', 'sport']) {
         const elapsed = process.hrtime(start);
         renderMs += elapsed[0] * 1000 + elapsed[1] / 1e6;
         const frame = Buffer.from(cv.d);
-        assert(!previous || !frame.equals(previous), mode + ' advances on every scheduled intro frame');
-        assert.equal(frame.equals(steady), i === steps, 'only the completed reveal matches the steady-state frame');
+        if ([2, 5, 9, 13].includes(i)) assert(!frame.equals(previous), mode + ' advances between phases');
+        if (i === steps) assert(frame.equals(steady), 'completion matches the steady-state frame');
         for (const r of geometry(mode, config.modes[mode])) {
             const offset = ((r.y + 20) * cv.w + r.x + 6) * 4;
             assert(frame.slice(offset, offset + 4).equals(steady.slice(offset, offset + 4)), 'stable obsidian background');
@@ -328,12 +329,35 @@ for (const mode of ['road', 'sport']) {
     render(cv, Object.assign({}, data, {intro:1.2}), config);
     assert(steady.equals(Buffer.from(cv.d)));
 }
-console.log('PASS: Road and Sport reveals advance at native cadence and converge byte-for-byte');
+console.log('PASS: ROAD and SPORT sweep phases advance and converge byte-for-byte');
+
+for (const {id} of require('./settings').THEMES) {
+    const config = defaults(), mode = 'road', display = trace(mode);
+    config.theme = id;
+    config.modes.road.columns = [tyreCard(), {type:'g'}, dataCard(['oil', 'rpm', 'boost', 'speed', 'gearbox'])];
+    const missing = {mode, valid: false};
+    for (const [intro, values] of [
+        [0, ['0.0', '0', '0.00', '0.00g']],
+        [0.48, ['3.2', '95', '1.50g', '150', '7500', '3.00', '300']],
+        [0.99, ['--', '--g']]
+    ]) {
+        display.liveText.length = 0;
+        render(display.cv, Object.assign({intro}, missing), config);
+        const readings = display.liveText.map(([s]) => s);
+        values.forEach(value => assert(readings.includes(value), id + ' displays ' + value + ' at ' + intro));
+        if (intro === 0.48) {
+            assert.equal(readings.filter(s => s === '3.2').length, 4);
+            assert.equal(readings.filter(s => s === '95').length, 4);
+            assert.equal(readings.filter(s => s === '1.50g').length, 5);
+        }
+    }
+}
+console.log('PASS: all four themes animate missing metric, G and tyre data through a complete redline');
 
 if (process.argv.includes('--review')) {
     const fs = require('fs'), path = require('path');
-    const out = path.resolve(__dirname, '.impeccable/review');
-    if (!fs.existsSync(out)) fs.mkdirSync(out, {recursive:true});
+    const out = path.resolve(__dirname, '../../.impeccable/review');
+    if (!fs.existsSync(out)) fs.mkdirSync(out);
     for (const [name, config, intro] of [
         ['road', defaults()], ['sport', defaults()], ['road-20metrics', fullConfig('road', 20)],
         ['sport-intro-30', defaults(), 0.30], ['sport-intro-65', defaults(), 0.65], ['road-intro-40', defaults(), 0.40]

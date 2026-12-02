@@ -1,5 +1,6 @@
 'use strict';
 const { GHistory } = require('./g-history');
+const combustionStates = ['MOTOR_STEHT', 'MOTOR_STARTET', 'MOTOR_LAEUFT', 'MOTOR_IM_AUSLAUF'];
 // Read-only SOME/IP fields, verified against this car's interface catalog and M Vitals scaling.
 const definitions = [
     ['de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', 6000, [
@@ -16,7 +17,8 @@ const definitions = [
     ['de.bmw.infotainment.drivingexcitement.FES', 'statusSwitchDriveDynamicSport2', 6000,
         [['boost', 'displayBoostPressure', 0.01, 0, 255, -0.5, 4]], { optional: true }],
     ['de.bmw.infrastructure.analytics.BasicDataSet', 'basicDataSet', 10000,
-        [['gearbox', 'valueTemperatureTransmissionOil', 1, -48, 255, -40, 160]], { optional: true, rejectStuckZero: true }],
+        [['gearbox', 'valueTemperatureTransmissionOil', 1, -48, 255, -40, 160],
+            ['combustion', 'statusCombustionEngine', 1, 0, 4, 0, 3]], { optional: true, rejectStuckZero: true }],
     ['de.bmw.infotainment.vehicle.CDS', 'statusEngineSpeed2', 6000,
         [['rpm', 'actualValueRPMEngineCrankshaft', 0.25, 0, 65535, 0, 10000]], { optional: true }],
     ['de.bmw.infotainment.vehicle.Vehicle2', 'statusCarSpeed2', 6000,
@@ -52,6 +54,8 @@ class VehicleData {
             delete this.values.gLat;
             delete this.values.gLong;
             delete this.values.gearbox;
+            delete this.values.combustion;
+            delete this.values.rpm;
             delete this.passive.gearbox;
         }
     }
@@ -60,7 +64,8 @@ class VehicleData {
         if (!def) return;
         const options = def[4];
         for (const [key, member, factor, offset, invalid, min, max, signed16] of def[3]) {
-            const raw = payload && payload[member];
+            const memberValue = payload && payload[member];
+            const raw = key === 'combustion' && typeof memberValue === 'string' ? combustionStates.indexOf(memberValue) : memberValue;
             const validQualifiers = options && options.validQualifiers;
             const qualifier = validQualifiers && payload && payload['qualifier' + member[0].toUpperCase() + member.slice(1)];
             const qualified = !validQualifiers || validQualifiers.includes(qualifier) ||
@@ -74,7 +79,7 @@ class VehicleData {
             if (options && options.optional) {
                 const observation = this.passive[key] || (this.passive[key] = { firstRaw: null, everValid: false });
                 if (observation.firstRaw === null && Number.isFinite(raw)) observation.firstRaw = raw;
-                if (options.rejectStuckZero && value === 0 && !observation.everValid) value = null;
+                if (options.rejectStuckZero && key === 'gearbox' && value === 0 && !observation.everValid) value = null;
                 if (value !== null) observation.everValid = true;
                 observation.raw = Number.isFinite(raw) ? raw : null;
             }
@@ -101,13 +106,21 @@ class VehicleData {
         };
         return { FES: status('boost'), BasicDataSet: status('gearbox') };
     }
+    engine() {
+        const now = this.clock();
+        const read = key => {
+            const entry = this.values[key];
+            return entry && !expired(entry, now) ? entry.value : null;
+        };
+        return {rpm: read('rpm'), combustion: read('combustion')};
+    }
     snapshot(mode) {
         const now = this.clock(), result = { mode, valid: false, stale: false };
         for (const def of definitions) for (const [key] of def[3]) {
             const entry = this.values[key];
             const stale = expired(entry, now);
             result[key] = entry && !stale ? entry.value : null;
-            if (stale) result.stale = true;
+            if (stale && key !== 'combustion') result.stale = true;
         }
         for (const key of Object.keys(diagRanges)) {
             const entry = this.diagValues[key];
@@ -117,7 +130,7 @@ class VehicleData {
         }
         result.power = Number.isFinite(result.torque) && Number.isFinite(result.rpm) ? Math.max(0, result.torque) * result.rpm / 9549 : null;
         result.gTotal = Number.isFinite(result.gLat) && Number.isFinite(result.gLong) ? Math.hypot(result.gLat, result.gLong) : null;
-        result.valid = Object.keys(result).some(key => typeof result[key] === 'number');
+        result.valid = Object.keys(result).some(key => key !== 'combustion' && typeof result[key] === 'number');
         return Object.assign(result, this.history.sample(result.gLat, result.gLong, result.valid));
     }
 }

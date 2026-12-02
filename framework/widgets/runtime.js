@@ -3,33 +3,118 @@
 const path = require('path');
 const { appState } = require('./state');
 
-const INTRO_MS = 1000;
+const SWEEP_MS = 1400;
 const UPLOAD_BYTES_PER_SECOND = 5500 * 1024;
 const MAX_DIRTY = 16; // ClusterRender sends a whole image past this many rectangles.
+
+function createUploadBudget(send, clock) {
+    const recent = [];
+    let bytesInWindow = 0, until = 0;
+    return {
+        protectThrough(at) { until = Math.max(until, at); },
+        send(ref, rects, pixels) {
+            const now = clock();
+            while (recent.length && recent[0].at <= now - 1000) bytesInWindow -= recent.shift().bytes;
+            const bytes = pixels.length + 19 + (rects ? rects.length * 8 : 0);
+            if (now < until && bytesInWindow + bytes >= UPLOAD_BYTES_PER_SECOND) return false;
+            if (!send(ref, rects, pixels)) return false;
+            recent.push({at: now, bytes});
+            bytesInWindow += bytes;
+            return true;
+        }
+    };
+}
+
+function createIgnitionDetector() {
+    let observedRunning = false, armed = false, stoppedAt = null, wasCranking = false, wasRunning = false;
+    return ({rpm, combustion}, now) => {
+        const cranking = combustion === 1, running = rpm >= 350;
+        const edge = cranking && !wasCranking || running && !wasRunning;
+        const qualifiedStop = armed || stoppedAt !== null && (!observedRunning || now - stoppedAt >= 3000);
+        const ignition = edge && (qualifiedStop || cranking && !observedRunning);
+        armed = qualifiedStop && !cranking && !running;
+        if (!cranking && !ignition && (rpm === 0 || combustion === 0)) {
+            if (stoppedAt === null) stoppedAt = now;
+        } else stoppedAt = null;
+        if (cranking || running || combustion === 2) observedRunning = true;
+        wasCranking = cranking;
+        wasRunning = running;
+        return ignition;
+    };
+}
 
 function bounds(a, b) {
     const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
     return {x, y, w: Math.max(a.x + a.w, b.x + b.w) - x, h: Math.max(a.y + a.h, b.y + b.h) - y};
 }
 
-// Bound both the number of protocol rectangles and the cost of planning a fragmented frame.
-function mergeRegions(rects) {
-    while (rects.length > MAX_DIRTY) {
-        let first, second, best = Infinity;
-        for (let i = 0; i < rects.length; i++) for (let j = i + 1; j < rects.length; j++) {
-            const a = rects[i], b = rects[j], box = bounds(a, b);
-            const cost = box.w * box.h - a.w * a.h - b.w * b.h;
-            if (cost < best) { first = i; second = j; best = cost; }
+const TILE = 24;
+
+// Split the tight bounds of changed tiles where a cut saves the most RGBA bytes.
+function dirtyRegions(next, previous, w, h) {
+    const tiles = [];
+    for (let y = 0; y < h; y += TILE) for (let x = 0; x < w; x += TILE) {
+        const endX = Math.min(w, x + TILE), endY = Math.min(h, y + TILE);
+        let left = endX, top = endY, right = x, bottom = y;
+        for (let row = y, offset = y * w; row < endY; row++, offset += w) {
+            let first = x;
+            while (first < endX && next[offset + first] === previous[offset + first]) first++;
+            if (first === endX) continue;
+            let last = endX - 1;
+            while (last > first && next[offset + last] === previous[offset + last]) last--;
+            left = Math.min(left, first);
+            top = Math.min(top, row);
+            right = Math.max(right, last + 1);
+            bottom = row + 1;
         }
-        rects[first] = bounds(rects[first], rects[second]);
-        rects.splice(second, 1);
+        if (right > left) tiles.push({x: left, y: top, w: right - left, h: bottom - top});
     }
+
+    const area = r => r.w * r.h;
+    const extend = (a, b) => a && b ? bounds(a, b) : a || b;
+    function region(tiles) {
+        const box = tiles.reduce(extend);
+        let benefit = 8, axis, cut;
+        for (const key of ['x', 'y']) {
+            const strips = [];
+            const first = Math.floor(box[key] / TILE);
+            const last = Math.floor((box[key] + box[key === 'x' ? 'w' : 'h'] - 1) / TILE);
+            for (const tile of tiles) {
+                const strip = Math.floor(tile[key] / TILE) - first;
+                strips[strip] = extend(strips[strip], tile);
+            }
+            const tails = [];
+            for (let i = last - first; i >= 0; i--) tails[i] = extend(strips[i], tails[i + 1]);
+            let head;
+            for (let i = 0; i < last - first; i++) {
+                head = extend(head, strips[i]);
+                if (!strips[i] || !tails[i + 1]) continue;
+                const saves = area(box) - area(head) - area(tails[i + 1]);
+                if (saves > benefit) {
+                    benefit = saves;
+                    axis = key;
+                    cut = (first + i + 1) * TILE;
+                }
+            }
+        }
+        return {box, tiles, benefit, axis, cut};
+    }
+    const regions = [region(tiles)];
+    while (regions.length < MAX_DIRTY) {
+        let best = 0;
+        for (let i = 1; i < regions.length; i++) if (regions[i].benefit > regions[best].benefit) best = i;
+        const {tiles, axis, cut} = regions[best];
+        if (!axis) break;
+        regions.splice(best, 1, region(tiles.filter(tile => tile[axis] < cut)), region(tiles.filter(tile => tile[axis] >= cut)));
+    }
+    return regions.map(region => region.box);
 }
 
 function uploadFrame(layer, sendPixels) {
     const { canvas, prevPixels, ref } = layer;
-    const { w, h, d } = canvas;
-    const pixels = Buffer.from(d.buffer, d.byteOffset, d.byteLength);
+    const { w, d } = canvas;
+    const top = layer.transparentTop || 0, h = canvas.h - top;
+    const pixels = Buffer.from(d.buffer, d.byteOffset + top * w * 4, w * h * 4);
     if (!prevPixels) {
         if (sendPixels(ref, null, pixels)) layer.prevPixels = Buffer.from(pixels);
         return;
@@ -38,31 +123,7 @@ function uploadFrame(layer, sendPixels) {
 
     const next = new Uint32Array(pixels.buffer, pixels.byteOffset, w * h);
     const previous = new Uint32Array(prevPixels.buffer, prevPixels.byteOffset, w * h);
-    const rects = [];
-    // Separate the changing display regions so their gaps are not uploaded.
-    const stripWidth = Math.ceil(w / 8);
-    for (let start = 0; start < w; start += stripWidth) {
-        const end = Math.min(w, start + stripWidth);
-        let region;
-        for (let y = 0, row = 0; y < h; y++, row += w) {
-            let x = start;
-            while (x < end && next[row + x] === previous[row + x]) x++;
-            if (x === end) continue;
-            let last = end - 1;
-            while (last > x && next[row + last] === previous[row + last]) last--;
-            if (!region || y > region.y + region.h + 2) {
-                if (rects.length === MAX_DIRTY * 2) mergeRegions(rects);
-                region = {x, y, w: last - x + 1, h: 1};
-                rects.push(region);
-            } else {
-                const right = Math.max(region.x + region.w, last + 1);
-                region.x = Math.min(region.x, x);
-                region.w = right - region.x;
-                region.h = y - region.y + 1;
-            }
-        }
-    }
-    mergeRegions(rects);
+    const rects = dirtyRegions(next, previous, w, h);
     const dirtyBytes = rects.reduce((sum, rect) => sum + rect.w * rect.h * 4, 0);
     if (dirtyBytes + rects.length * 8 >= pixels.length) {
         if (sendPixels(ref, null, pixels)) pixels.copy(prevPixels);
@@ -157,6 +218,7 @@ function carplayFeed(target, closeWindow, redraw) {
 function run(directory, target) {
     const manifest = require(path.join(directory, 'app.json'));
     const plugin = require(path.join(directory, manifest.vehicle));
+    const managedSettings = manifest.preferences && typeof process.send === 'function';
     const kit = process.env.CLUB_KIT || path.join(directory, 'source/javascript/kit');
     const { Canvas } = require(path.join(kit, 'canvas'));
     const signals = require(path.join(kit, 'signals'));
@@ -169,12 +231,16 @@ function run(directory, target) {
     };
     const data = plugin.createData(appState(manifest.id)), subscriptions = [], log = { info: console.log, warn: console.error };
     let settings, sleeping = false;
-    let introStarted = false, introAt = 0, limitUntil = 0;
-    const recentUploads = [];
+    let introStarted = false, introAt = null, startupSweep = false, lastIgnition = -Infinity;
+    let ignition = createIgnitionDetector();
+    const theme = config => config && config.theme || 'stock';
     const probe = plugin.createDiagProbe && plugin.createDiagProbe(data, signals, log);
     process.on('message', message => {
         if (message.type === 'widget-settings') {
+            const changed = theme(settings) !== theme(message.config);
             settings = message.config;
+            if (!introStarted) startFirstSweep();
+            else if (changed && targetShown && !sleeping) startSweep();
             if (probe) {
                 probe.setCoexistence(!!(settings && settings.obdCoexistence), settings && settings.obdIntervalMs);
                 clearTimeout(probeWake);
@@ -184,13 +250,26 @@ function run(directory, target) {
             renderFrame();
             return;
         }
+        if (message.type === 'widget-sweep') {
+            if (targetShown && !sleeping) {
+                startSweep();
+                renderFrame();
+            }
+            return;
+        }
         if (message.type !== 'power-state') return;
         const asleep = /SHUTDOWN|OFF|SLEEP/i.test(message.state);
-        if (asleep && !sleeping) { introStarted = false; introAt = 0; limitUntil = 0; }
+        if (asleep && !sleeping) {
+            introStarted = false;
+            introAt = null;
+            startupSweep = false;
+            ignition = createIgnitionDetector();
+        }
         sleeping = asleep;
         if (data.powerState) data.powerState(message.state);
         if (probe) probe.setPowerState(message.state);
         if (asleep && feed) updateCarplay();
+        if (!asleep && startFirstSweep()) renderFrame();
     });
     if (probe) {
         data.onDiagCleared = renderFrame;
@@ -198,6 +277,7 @@ function run(directory, target) {
         process.on('disconnect', () => probe.setPowerState(null));
     }
     const cr = new ClusterRender(manifest.id);
+    const budget = createUploadBudget((ref, rects, pixels) => !cr.blocked && cr.pixels(ref, rects, pixels), Date.now);
     let mode = null, modeAt = 0, current = null, pending = null, stopping = false, skipRoadTick = false;
     let probeWake = null, targetShown = false;
     const feed = plugin.carplayViewport && manifest.target === 'widget' ? carplayFeed(target, closeCarplay, renderFrame) : null;
@@ -212,13 +292,7 @@ function run(directory, target) {
         if (t !== target) return;
         targetShown = state === 'shown';
         if (probe) probe.setVisible(state === 'shown');
-        if (state === 'shown' && !introStarted && !sleeping) {
-            introStarted = true;
-            introAt = Date.now();
-            // Include sliding one-second windows that straddle the handoff to live data.
-            limitUntil = introAt + INTRO_MS + 1000;
-            renderFrame();
-        }
+        if (startFirstSweep()) renderFrame();
         if (feed) updateCarplay();
     });
     cr.on('disconnected', () => {
@@ -264,7 +338,10 @@ function run(directory, target) {
             const optional = !!(options && options.optional);
             const group = byInterface[iface] || (byInterface[iface] = { fields: {}, optional });
             group.optional = group.optional && optional;
-            group.fields[field] = v => data.receive(field, v);
+            group.fields[field] = v => {
+                data.receive(field, v);
+                if ((field === 'statusEngineSpeed2' || field === 'basicDataSet') && checkIgnition()) renderFrame();
+            };
         }
         const vehicle = 'de.bmw.infotainment.vehicle.Vehicle2';
         const vehicleSignals = byInterface[vehicle];
@@ -311,25 +388,34 @@ function run(directory, target) {
         Promise.all(subscriptions.map(s => s.shutdown())).then(() => process.exit(code));
         setTimeout(() => process.exit(code), 1000);
     }
-    function sendPixels(ref, rects, pixels) {
-        if (introStarted && !limitUntil) return cr.pixels(ref, rects, pixels);
-        const now = Date.now();
-        while (recentUploads.length && recentUploads[0].at <= now - 1000) recentUploads.shift();
-        if (now >= limitUntil) limitUntil = 0;
-        const bytes = pixels.length + 19 + (rects ? rects.length * 8 : 0);
-        if (limitUntil) {
-            const total = recentUploads.reduce((sum, upload) => sum + upload.bytes, bytes);
-            if (total > UPLOAD_BYTES_PER_SECOND || cr.blocked) return false;
+    function startSweep(now = Date.now()) {
+        introAt = now;
+        budget.protectThrough(now + SWEEP_MS);
+    }
+    function startFirstSweep() {
+        if (!targetShown || sleeping || introStarted || !cr.ready || !mode || Date.now() - modeAt > 6000 ||
+            (managedSettings && !settings)) return false;
+        introStarted = true;
+        if (!settings || settings.ignitionSweep !== false) {
+            startupSweep = true;
+            startSweep();
         }
-        if (!cr.pixels(ref, rects, pixels)) return false;
-        recentUploads.push({at:now, bytes});
+        return true;
+    }
+    function checkIgnition() {
+        if (!data.engine || sleeping) return false;
+        const now = Date.now();
+        if (!ignition(data.engine(), now) || now - lastIgnition < 15000 ||
+            !targetShown || (managedSettings && !settings) || (settings && settings.ignitionSweep === false)) return false;
+        lastIgnition = now;
+        startSweep(now);
         return true;
     }
     function updateCarplay() {
         const visible = Boolean(cr.ready && targetShown && introStarted && !sleeping && mode && Date.now() - modeAt <= 6000);
         const r = visible && plugin.carplayViewport(mode, settings);
         const rect = r ? {x: layouts[mode].x + r.x, y: layouts[mode].y + r.y, w: r.w, h: r.h} : null;
-        const introActive = Boolean(introAt && Date.now() - introAt < INTRO_MS);
+        const introActive = startupSweep && introAt !== null && Date.now() - introAt < SWEEP_MS;
         return feed.update({visible, mode, introActive, rect});
     }
     function closeCarplay() {
@@ -339,11 +425,12 @@ function run(directory, target) {
             layer.carplay = null;
             render(layer.canvas, frame, config);
             // Seal the old viewport before the feed moves or drops its video layer.
-            uploadFrame(layer, (ref, rects, pixels) => cr.pixels(ref, rects, pixels));
+            uploadFrame(layer, budget.send);
         }
     }
     function renderFrame() {
-        if (stopping) return;
+        if (stopping || (managedSettings && !settings)) return;
+        startFirstSweep();
         const carplayReady = feed && updateCarplay();
         if (!cr.ready) return;
         if (!mode || Date.now() - modeAt > 6000) {
@@ -360,9 +447,11 @@ function run(directory, target) {
             if (!layer || layer.mode !== mode) {
                 const oldPending = pending;
                 const r = layouts[mode];
-                const ref = cr.image({ target: target, x: r.x, y: r.y, w: r.w, h: r.h, iw: r.w, ih: r.h, klass: 'content', fps: mode === 'sport' ? 10 : 5, prewarm: true });
+                const transparentTop = plugin.transparentTop || 0, height = r.h - transparentTop;
+                const ref = cr.image({target, x: r.x, y: r.y + transparentTop, w: r.w, h: height,
+                    iw: r.w, ih: height, klass: 'content', fps: 10, prewarm: true});
                 if (!ref) return;
-                layer = pending = { ref, mode, canvas: new Canvas(r.w, r.h), prevPixels: null, visible: true };
+                layer = pending = {ref, mode, transparentTop, canvas: new Canvas(r.w, r.h), prevPixels: null, visible: true};
                 // image() assigns a local ref before the server accepts the layer.
                 if (oldPending && !current) current = oldPending;
                 else if (oldPending) cr.drop(oldPending.ref);
@@ -373,17 +462,26 @@ function run(directory, target) {
                 cr.set(layer.ref, { visible: true });
             }
             let frame = data.snapshot(mode);
-            if (introAt) {
-                const intro = Math.min(1, (Date.now() - introAt) / INTRO_MS);
+            if (introAt !== null) {
+                const intro = Math.min(1, (Date.now() - introAt) / SWEEP_MS);
                 frame = Object.assign({}, frame, {intro});
-                if (intro === 1) introAt = 0;
+                if (intro === 1) {
+                    introAt = null;
+                    startupSweep = false;
+                } else {
+                    // Keep enforcing the cap while this frame can still be in the rolling window.
+                    budget.protectThrough(Date.now() + 1000);
+                }
+            }
+            if (!introStarted && !sleeping && (!settings || settings.ignitionSweep !== false)) {
+                frame = Object.assign({}, frame, {intro: 0});
             }
             if (carplayReady) {
                 layer.carplay = {frame, config: settings};
-                frame = Object.assign({}, frame, {carplayState: 'ready'});
+                frame = Object.assign({}, frame, {carplayState: 'ready', keepCarplay: true});
             }
             render(layer.canvas, frame, settings);
-            uploadFrame(layer, sendPixels);
+            uploadFrame(layer, budget.send);
             skipRoadTick = mode === 'road';
         } catch (e) { console.error(e.stack); stop(1); }
     }
@@ -404,7 +502,8 @@ function run(directory, target) {
     }
     const timer = setInterval(() => {
         if (probe) tickProbe();
-        if (mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
+        const fired = checkIgnition();
+        if (!fired && introAt === null && mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
         renderFrame();
     }, 100);
     process.on('SIGTERM', () => stop(0));
@@ -412,5 +511,5 @@ function run(directory, target) {
     start().catch(e => { console.error(e.stack); stop(1); });
 
 }
-module.exports = { run };
+module.exports = { run, uploadFrame, createUploadBudget, SWEEP_MS, UPLOAD_BYTES_PER_SECOND };
 if (require.main === module) run(path.resolve(process.argv[2]), process.argv[3]);

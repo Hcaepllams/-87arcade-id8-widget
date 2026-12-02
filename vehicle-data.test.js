@@ -1,9 +1,7 @@
 'use strict';
 const assert = require('assert');
 const { VehicleData, definitions } = require('./vehicle-data');
-const fs = require('fs');
-const path = require('path');
-const manifest = path.join(__dirname, 'someip-manifest.json');
+const { proxies } = require('./someip-manifest.json');
 let now = 1000;
 const data = new VehicleData(() => now);
 assert.equal(data.snapshot('road').valid, false);
@@ -110,22 +108,17 @@ const extra = [
 for (const [key, field, member, raw, expected, invalid, qualifier] of extra) {
     const def = definitions.find(d => d[1] === field), options = def[4];
     assert(options.optional);
-    if (fs.existsSync(manifest)) {
-        assert.equal(require(manifest).proxies[def[0]].attributes[field], options.subscriptionOnly ? 's' : 'rs');
-    }
-    const file = path.join(__dirname, 'someipInterfaces', def[0].replace(/\./g, '_') + '.json');
-    const config = fs.existsSync(file) ? require(file) : null;
-    if (config) {
-        assert(config.fields[field].event, field);
-        assert.equal(!!config.fields[field].getter, !options.subscriptionOnly, field);
-    }
+    assert.equal(proxies[def[0]].attributes[field], options.subscriptionOnly ? 's' : 'rs');
+    const config = require('./someipInterfaces/' + def[0].replace(/\./g, '_') + '.json');
+    assert(config.fields[field].event, field);
+    assert.equal(!!config.fields[field].getter, !options.subscriptionOnly, field);
     assert.strictEqual(passive.snapshot('road')[key], null, key);
     const sample = value => qualifier ? {[member]:value, [qualifier]:1} : {[member]:value};
     passive.receive(field, sample(invalid));
     assert.strictEqual(passive.snapshot('road')[key], null, key);
     passive.receive(field, sample(raw));
     assert(Math.abs(passive.snapshot('road')[key] - expected) < 1e-9, key);
-    if (qualifier && config) {
+    if (qualifier) {
         const enums = config.fields[field].schema.e.find(m => m.n === qualifier).e;
         const invalidQualifiers = Object.keys(enums).filter(name => !name.startsWith('SIGNALWERT_IST_GUELTIG'));
         for (const value of invalidQualifiers.concat(invalidQualifiers.map(name => enums[name]), undefined)) {
@@ -156,3 +149,22 @@ now += 25001;
 assert.equal(passive.snapshot('road').valid, false);
 assert.equal(passive.snapshot('road').stale, true);
 console.log('PASS: optional SOME/IP subscriptions and scaling, signed steering, derived power, diagnostics and independent expiry');
+
+{
+    let now = 0;
+    const data = new VehicleData(() => now);
+    data.receive('basicDataSet', {statusCombustionEngine: 'MOTOR_STEHT', valueTemperatureTransmissionOil: 48});
+    assert.strictEqual(data.engine().combustion, 0, 'a stopped engine is a valid zero');
+    assert.strictEqual(data.snapshot('road').gearbox, null, 'cold transmission placeholder filtering still applies');
+    assert.strictEqual(data.snapshot('road').valid, false, 'ignition metadata alone does not mark the instruments live');
+    for (const [input, expected] of [['MOTOR_STARTET', 1], [2, 2], ['MOTOR_IM_AUSLAUF', 3], [15, null]]) {
+        data.receive('basicDataSet', {statusCombustionEngine: input});
+        assert.strictEqual(data.engine().combustion, expected);
+    }
+    data.receive('basicDataSet', {statusCombustionEngine: 1});
+    data.receive('statusEngineSpeed2', {actualValueRPMEngineCrankshaft: 1400});
+    assert.deepStrictEqual(data.engine(), {rpm: 350, combustion: 1});
+    now = 10001;
+    assert.deepStrictEqual(data.engine(), {rpm: null, combustion: null});
+}
+console.log('PASS: numeric and named combustion states, engine speed and expiration');

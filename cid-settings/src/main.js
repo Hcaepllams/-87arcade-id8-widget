@@ -153,8 +153,9 @@ class SettingsApp extends OnlineApp {
         this.writing = true;
         const before = this.menu.config;
         try {
-            await run();
+            const result = await run();
             if (before !== this.menu.config) this.notice = '已保存';
+            else if (result && result.ok) this.notice = '已请求扫表预览';
             else if (this.error) this.notice = '';
             this.error = false;
         } catch (e) {
@@ -182,7 +183,7 @@ class SettingsApp extends OnlineApp {
                 const snapshot = await request(next, undefined, {withRevision: true, expectedRevision: this.revision});
                 this.revision = snapshot.revision;
                 return snapshot.config;
-            });
+            }, () => request(undefined, undefined, {action: 'preview-sweep'}));
             if (this.error) this.notice = '';
             this.error = false;
         } catch (e) {
