@@ -4,8 +4,8 @@ const {text} = require('./font-draw');
 const yellow = '#FFEE00', cyan = '#00EEFF', magenta = '#FF00FF', white = '#FFFFFF';
 const colors = ['#FF0000', '#FF8800', yellow, '#00FF44', cyan, magenta, white];
 const areas = {
-    road: {x:560, y:125, w:1120, h:660, safeX:245, safeW:630, safeH:570},
-    sport: {x:774, y:170, w:760, h:556, safeX:40, safeW:612, safeH:527}
+    road: {x:590, y:176, w:1040, h:608, safeX:14, safeY:94},
+    sport: {x:690, y:198, w:840, h:528, safeX:12, safeY:72}
 };
 
 function corners(cv, x, y, w, h, length, stroke, color) {
@@ -63,20 +63,24 @@ function dashed(cv,x,y,w,h,color) {
     }
 }
 
-const overlays = {};
+let overlays = {};
 function render(cv, mode) {
     if (!overlays[mode]) {
         const r=areas[mode];
         cv.clear();
         dashed(cv,0,0,r.w,r.h,white);
-        dashed(cv,r.safeX,0,r.safeW,r.safeH,cyan);
+        dashed(cv,r.safeX,r.safeY,r.w-2*r.safeX,r.h-r.safeY,cyan);
         corners(cv,0,0,r.w,r.h,32,2,magenta);
         cross(cv,1120-r.x,448-r.y,60,2,magenta);
-        const x=r.safeX+14, y=r.safeH-66;
+        const x=r.safeX+14, y=r.h-66;
         cv.fillRect(x,y,322,52,'#000000');
         text(cv,'CAL '+mode.toUpperCase()+' '+r.w+'x'+r.h,x+7,y+21,19,white);
         text(cv,'R0 O50 Y100 G150 C200 M250 W300',x+7,y+44,16,white);
         overlays[mode]=cv.d.slice();
     } else cv.d.set(overlays[mode]);
 }
-module.exports={renderBackdrop,render};
+function release() {
+    overlays = {};
+}
+
+module.exports={release,renderBackdrop,render};

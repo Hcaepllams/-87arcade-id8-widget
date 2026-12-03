@@ -1,18 +1,24 @@
 'use strict';
 const assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm'), EventEmitter = require('events');
-const { createUploadBudget, UPLOAD_BYTES_PER_SECOND, SWEEP_MS, SWEEP_FRAME_MS } = require('./runtime');
-const { Canvas } = require('../../idrive7-apps/kit/runtime/canvas');
-const { VehicleData, definitions } = require('../../apps/club-dashboard/vehicle-data');
-const { defaults } = require('../../apps/club-dashboard/settings');
+const { sweepDelay, createUploadBudget, UPLOAD_BYTES_PER_SECOND, SWEEP_MS, SWEEP_FRAME_MS } = require('./runtime');
+const { Canvas } = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
+const { VehicleData, definitions } = require('../../vehicle-data');
+const { defaults } = require('../../settings');
 
-async function launch(ignitionSweep) {
+async function launch(ignitionSweep, dual, blockAfterBackground) {
     let now = 100000, renderer, timer, sweep;
-    const frames = [], fields = {};
+    const frames = [], fields = {}, uploads = [];
+    let nextRef = 0;
     class Renderer extends EventEmitter {
         constructor() { super(); renderer = this; this.ready = true; }
         connect() {}
-        image(options) { assert.strictEqual(options.fps, 30); return 1; }
-        pixels() { return true; }
+        image() { return ++nextRef; }
+        drop() {}
+        pixels(ref, rects, pixels) {
+            uploads.push({at:now, bytes:pixels.length, ref});
+            if (blockAfterBackground && pixels.length === 1120*448*4) this.blocked = true;
+            return true;
+        }
     }
     const app = new EventEmitter();
     app.env = {CLUB_KIT: '/kit'};
@@ -21,14 +27,17 @@ async function launch(ignitionSweep) {
     const kit = {watch: async (iface, instance, members) => { Object.assign(fields, members); return {}; }};
     const plugin = {
         signals: definitions,
+        backdropSpec: config => dual && config.theme === 'aerogp' ? {x:10,y:20,w:448,h:448,iw:1120,ih:448} : null,
+        renderBackdrop: cv => { cv.d.fill(1); return true; },
+        supportsSweep: config => config.theme !== 'calibrate',
         createData: () => new VehicleData(() => now),
-        render(canvas, data, config) { frames.push({at: now, intro: data.intro, theme: config && config.theme}); }
+        render(canvas, data, config) { if (dual) canvas.d.fill(config.theme.charCodeAt(0)); frames.push({at: now, intro: data.intro, theme: config && config.theme}); }
     };
     const runtime = vm.runInNewContext('(function(require, module) {' +
         fs.readFileSync(path.join(__dirname, 'runtime.js'), 'utf8') + '\n})', {
         process: app, console: {log() {}, error(e) { throw e; }}, Buffer, Date: {now: () => now},
         setInterval(fn, ms) { assert.strictEqual(ms, 100); timer = fn; },
-        setTimeout(fn, ms) { assert(ms <= 40); return sweep = {fn, at: now + ms}; },
+        setTimeout(fn, ms) { assert(fn.name === 'beginSweep' || ms <= 40); return sweep = {fn, at: now + ms}; },
         clearTimeout(id) { if (sweep === id) sweep = null; }
     });
     const module = {exports: {}};
@@ -66,7 +75,7 @@ async function launch(ignitionSweep) {
     assert(!frames.length, 'waits for the saved preference before first display');
     update();
     return {
-        config, frames, update, show, elapsed,
+        config, frames, update, show, elapsed, uploads, wake: () => sweep, drain: () => { renderer.blocked = false; },
         latest: () => frames[frames.length - 1],
         preview: () => app.emit('message', {type: 'widget-sweep'}),
         power: state => app.emit('message', {type: 'power-state', state}),
@@ -78,14 +87,23 @@ async function launch(ignitionSweep) {
 (async () => {
     const first = await launch(true);
     assert.strictEqual(first.latest().intro, 0);
-    const count = first.frames.length, startedAt = first.latest().at;
-    let last = 0;
-    for (let ms = SWEEP_FRAME_MS; ms < SWEEP_MS; ms += SWEEP_FRAME_MS) {
-        first.elapsed(SWEEP_FRAME_MS);
-        assert.strictEqual(first.latest().intro, ms / SWEEP_MS);
-        last = ms;
+    const pause = sweepDelay(first.uploads[0].bytes + 19);
+    assert.strictEqual(pause, 738);
+    first.elapsed(pause - 1);
+    assert.strictEqual(first.latest().intro, 0);
+    first.elapsed(1);
+    const count = first.frames.length, startedAt = first.latest().at + pause;
+    let last = 0, samples = 0;
+    while (first.wake().at < startedAt + SWEEP_MS) {
+        const at = first.wake().at - startedAt;
+        assert(at - last >= 34 && at - last <= 40);
+        first.elapsed(at - last);
+        assert.strictEqual(first.latest().intro, at / SWEEP_MS);
+        last = at;
+        samples++;
     }
-    assert.strictEqual(first.frames.length, count + last / SWEEP_FRAME_MS, 'only the sweep clock draws while active');
+    assert.strictEqual(first.frames.length, count + samples, 'only the sweep clock draws while active');
+    assert(SWEEP_MS - last >= 34 && SWEEP_MS - last <= 40, 'final sample has its own 30 Hz refresh');
     first.elapsed(SWEEP_MS - last);
     assert.strictEqual(first.latest().at - startedAt, 1200);
     assert.strictEqual(first.latest().intro, undefined, 'the final frame hands off to live data');
@@ -118,7 +136,7 @@ async function launch(ignitionSweep) {
     assert.strictEqual(controls.frames.length, before);
 
     const ignition = await launch(true);
-    ignition.elapsed(1400);
+    ignition.elapsed(2400);
     ignition.rpm(0);
     ignition.engine('MOTOR_STARTET');
     assert.strictEqual(ignition.latest().intro, 0, 'the initial stopped engine can crank immediately');
@@ -147,6 +165,61 @@ async function launch(ignitionSweep) {
     assert.strictEqual(ignition.frames.length, belowThreshold);
     ignition.rpm(350);
     assert.strictEqual(ignition.latest().intro, 0, 'RPM fallback detects a qualified stop/start');
+
+    const blocked = await launch(false, true, true);
+    blocked.elapsed(1100);
+    blocked.config.theme = 'aerogp';
+    blocked.update();
+    assert(!blocked.wake());
+    blocked.elapsed(1300);
+    assert(!blocked.wake(), 'queued foreground cannot start the clock');
+    blocked.drain();
+    blocked.elapsed(100);
+    assert.strictEqual(blocked.wake().at - blocked.latest().at, 950);
+
+    const partial = await launch(false, true);
+    partial.config.theme = 'aerogp';
+    partial.update();
+    assert.strictEqual(partial.uploads.length, 2, 'only the new background fits after stock');
+    assert(!partial.wake());
+    partial.elapsed(1000);
+    assert.strictEqual(partial.uploads.length, 3);
+    assert.strictEqual(partial.wake().at - partial.latest().at, 950, 'count both accepted layers across retries');
+
+    const rapid = await launch(false, true);
+    rapid.elapsed(1000);
+    rapid.config.theme = 'aerogp';
+    rapid.update();
+    const stale = rapid.wake();
+    assert.strictEqual(stale.at - rapid.latest().at, 950);
+    rapid.elapsed(140);
+    rapid.config.theme = 'cyber';
+    rapid.update();
+    assert(!rapid.wake(), 'foreground rejected by the shared JS budget');
+    const held = rapid.uploads.length;
+    rapid.elapsed(859);
+    assert.strictEqual(rapid.uploads.length, held);
+    stale.fn();
+    assert(!rapid.wake(), 'a queued callback from an older generation is harmless');
+    rapid.elapsed(1);
+    assert.strictEqual(rapid.wake().at - rapid.latest().at, 738);
+    const canceled = rapid.wake();
+    rapid.preview();
+    canceled.fn();
+    rapid.elapsed(SWEEP_FRAME_MS);
+    assert.strictEqual(rapid.latest().intro, SWEEP_FRAME_MS / SWEEP_MS);
+    rapid.config.theme = 'calibrate';
+    rapid.update();
+    rapid.preview();
+    assert(!rapid.wake());
+    assert.strictEqual(rapid.latest().intro, undefined);
+    rapid.elapsed(1000);
+    rapid.config.theme = 'aerogp';
+    rapid.update();
+    const hidden = rapid.wake();
+    rapid.show('hidden');
+    hidden.fn();
+    assert(!rapid.wake());
 
     let now = 0;
     const budget = createUploadBudget(() => true, () => now);

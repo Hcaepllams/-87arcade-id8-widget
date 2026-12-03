@@ -8,7 +8,8 @@ from pathlib import Path
 import zlib
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from panorama import master, foreground, feather
 
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
@@ -68,64 +69,13 @@ def tyre_bay(mode):
             "rgba": base64.b64encode(zlib.compress(raw, 9)).decode("ascii")}
 
 
-def procedural_background(w, h):
-    yy, xx = np.mgrid[:h, :w]
-    u, v = xx / w, yy / h
-    channels = [np.interp(v, [0, .43, 1], c) for c in zip((4, 7, 17), (9, 14, 31), (5, 7, 18))]
-    rgb = np.stack(channels, -1)
-    for cx, cy, sx, sy, tint in [
-        (.04, .33, .35, .40, (0, 9, 16)),
-        (.84, .24, .45, .36, (13, 0, 14)),
-        (.51, .80, .36, .21, (2, 10, 17)),
-        (.46, .51, .25, .30, (-3, -7, -12)),
-    ]:
-        glow = np.exp(-((u - cx) / sx) ** 2 - ((v - cy) / sy) ** 2)
-        rgb += glow[:, :, None] * tint
-    grain = np.random.default_rng(87).integers(0, 3, size=(h, w))
-    rgb += grain[:, :, None]
-    rgb[2::5, 2::5] += (4, 5, 8)
-    base = Image.fromarray(np.uint8(np.clip(rgb, 0, 255))).convert("RGBA")
-
-    grid = Image.new("RGBA", (w * SCALE, h * SCALE))
-    draw = ImageDraw.Draw(grid)
-
-    def stroke(coords, color, width):
-        draw.line([(round(x * SCALE), round(y * SCALE)) for x, y in coords],
-                  fill=color, width=max(1, round(width * SCALE)))
-
-    # Receding grid, visible through the lower glass.
-    horizon = h * .65
-    for j in range(1, 46):
-        end = w * (j - 12) / 23
-        for n in range(12):
-            a, b = (n / 12) ** 1.25, ((n + 1) / 12) ** 1.25
-            cx = w * .48
-            tint = (46, 179, 202) if end < cx else (149, 63, 168)
-            stroke([(cx + (end - cx) * a, horizon + (h - horizon) * a),
-                    (cx + (end - cx) * b, horizon + (h - horizon) * b)],
-                   (*tint, round(40 * b ** 1.55)), .65)
-    for n in range(1, 11):
-        y = horizon + (h - horizon) * (n / 11) ** 2
-        stroke([(0, y), (w, y)], (58, 133, 172, 6 + 2 * n), .65)
-
-    return Image.alpha_composite(base, grid.resize((w, h), Image.Resampling.LANCZOS))
-
-
 def glass(mode, w, h, header, artwork):
-    if artwork:
-        source = ASSETS.parents[2] / "artifacts" / "cyber-redesign" / f"bg-{artwork}-raw.jpg"
-        with Image.open(source) as image:
-            crop = ImageOps.fit(image.convert("RGB"), (w, h), Image.Resampling.LANCZOS)
-        color = ImageEnhance.Color(crop).enhance(.72)
-        base = ImageEnhance.Brightness(color).enhance(.72).convert("RGBA")
-        if artwork == "tunnel":
-            title_y = 62 if mode == "sport" else 72
-            band = Image.new("L", (1, h))
-            for y in range(h):
-                band.putpixel((0, y), round(51 * math.exp(-((y - title_y) / 16) ** 2)))
-            base = Image.composite(Image.new("RGBA", base.size, "black"), base, band.resize(base.size))
-    else:
-        base = procedural_background(w, h)
+    stem_name = "cyber-tunnel" if artwork == "tunnel" else "cyber"
+    source = ASSETS.parent / "artifacts" / "cyber-redesign" / f"bg-{artwork}-raw.jpg"
+    with Image.open(source) as image:
+        color = ImageEnhance.Color(master(image)).enhance(.72)
+        panorama = ImageEnhance.Brightness(color).enhance(.72)
+    base = foreground(panorama, mode, ASSETS / "themes" / f"{stem_name}-backdrop.rgba.z")
 
     overlay = Image.new("RGBA", (w * SCALE, h * SCALE))
     draw = ImageDraw.Draw(overlay)
@@ -169,6 +119,7 @@ def glass(mode, w, h, header, artwork):
     ImageDraw.Draw(mask).polygon(points([(23, 2), (w - 20, 2), (w - 4, 18), (w - 4, h - 38),
                                         (w - 36, h - 6), (19, h - 6), (3, h - 22), (3, 22)]), fill=255)
     base.putalpha(mask.resize((w, h), Image.Resampling.LANCZOS))
+    feather(base, mode)
     stem = ASSETS / "themes" / (("cyber-tunnel-" if artwork == "tunnel" else "cyber-") + mode + "-bg")
     meta = {"width": w, "height": h}
     if artwork == "tunnel":
@@ -233,11 +184,11 @@ def atlas(size):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--artwork", choices=("city", "tunnel"), help="use a centered illustration instead of the procedural grid")
+    parser.add_argument("--artwork", choices=("city", "tunnel"), default="city")
     args = parser.parse_args()
     (ASSETS / "themes").mkdir(exist_ok=True)
-    glass("road", 1120, 660, 48, args.artwork)
-    glass("sport", 760, 556, 40, args.artwork)
+    glass("road", 1040, 608, 48, args.artwork)
+    glass("sport", 840, 528, 40, args.artwork)
     if args.artwork == "tunnel":
         raise SystemExit(0)
     (ASSETS / "fonts" / "cyber-label.json").write_text(

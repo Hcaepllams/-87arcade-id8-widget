@@ -8,7 +8,7 @@ const {number, label, labelWidth} = require('./cyber-font');
 
 const catalogByKey = new Map(catalog.map(m => [m.key, m]));
 const wheels = ['FL', 'FR', 'RL', 'RR'];
-const glass = {}, scenes = {};
+let glass = {}, scenes = {};
 const cyan = '#79eaff', pink = '#ffa3c9', light = '#d7fbff';
 const quiet = '#aac3d7', redline = '#ff1e6e';
 const plate = '#081222bc';
@@ -17,8 +17,8 @@ const fmt = (value, decimals) => Number.isFinite(value) ? value.toFixed(decimals
 
 function sections(mode, layout) {
     const sport = mode === 'sport', count = layout.columns.length;
-    const x0 = sport ? 20 : 29, w = (sport ? 760 : 1120) - 2 * x0;
-    const y = sport ? 43 : 51, h = (sport ? 526 : 632) - y;
+    const x0 = sport ? 20 : 29, w = (sport ? 840 : 1040) - 2 * x0;
+    const y = sport ? 72 : 94, h = (sport ? 504 : 582) - y;
     const order = layout.columns.map((_, i) => i);
     // The complete cockpit has dedicated positions; custom combinations keep their configured order.
     const roles = ['tyres', 'g', 'data'].map(type => layout.columns.findIndex(card => card.type === type));
@@ -54,7 +54,7 @@ function background(mode, theme) {
         const file = base + key + '-bg';
         const meta = require(file + '.json');
         const bay = meta.tyreBay || require(base + mode + '-bg.json').tyreBay;
-        glass[key] = {base: zlib.inflateSync(fs.readFileSync(path.join(__dirname, file + '.rgba.z'))),
+        glass[key] = {file: path.join(__dirname, file + '.rgba.z'),
             bay: {w: bay.w, h: bay.h, scale: bay.scale, d: zlib.inflateSync(Buffer.from(bay.rgba, 'base64'))}};
     }
     return glass[key];
@@ -170,7 +170,7 @@ function ringParts(r, radius) {
 
 function radar(cv, r, sport) {
     sectionTitle(cv, 'G FORCE', r, sport, cyan);
-    const x = r.x + r.w / 2, y = r.y + r.h * .42, radius = Math.min(r.w * .37, r.h * .27);
+    const x = r.x + r.w / 2, y = r.y + r.h * .40, radius = Math.min(r.w * .37, r.h * .21);
     const ring = {x, y, radius};
     const outer = ringParts(ring, radius), inner = ringParts(ring, radius * .50);
     const hex = Array.from({length: 7}, (_, i) => {
@@ -243,7 +243,7 @@ function gGraphics(cv, p, data, total, anim, draw) {
 function staticLayer(cv, mode, config, draw) {
     const layer = new cv.constructor(cv.w, cv.h), sport = mode === 'sport';
     const bg = background(mode, config.theme);
-    layer.d.set(bg.base);
+    layer.d.set(zlib.inflateSync(fs.readFileSync(bg.file)));
     draw.drawWordmark(layer, sport ? 68 : 82, 7, sport ? 66 : 79);
     label(layer, mode + ' // TELEMETRY', cv.w - (sport ? 24 : 32), sport ? 26 : 32,
         sport ? 12 : 15, cyan, 'right');
@@ -392,4 +392,9 @@ function render(cv, data, config, draw, mode, skin) {
     }
 }
 
-module.exports = {render, viewport};
+function release() {
+    glass = {};
+    scenes = {};
+}
+
+module.exports = {release, render, viewport};

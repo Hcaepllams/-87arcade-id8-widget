@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -11,8 +12,8 @@ STORE = ROOT / "store/arcade-dashboard"
 OUT = ROOT / "release/out"
 DASH = ROOT / "apps/club-dashboard"
 SETTINGS = ROOT / "apps/club-settings"
-TOOL_VERSION = "0.2.3"
-SETTINGS_VERSION = "0.2.2"
+TOOL_VERSION = "0.2.4"
+SETTINGS_VERSION = "0.2.3"
 BASE = f"https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}"
 
 
@@ -66,7 +67,8 @@ def tool():
     include("cluster-render.d/arcade87.conf", mode="0644")
     meta = dict(id="arcade-dashboard", kind="tool", version=TOOL_VERSION, mguHmi=["ID8"],
                 requires={"mgu-deploy": "0.7.0", "cluster-render": "0.5.10"}, uninstallable=True,
-                title="87 Arcade Cluster", description="Vehicle readings and eleven cluster themes, including a screen calibration target.")
+                title="87 Arcade Cluster", description="Vehicle readings and eleven cluster themes, including a screen calibration target.",
+                releaseNotes="修复实车像素坐标和 M SPORT 宽画幅，所有皮肤使用无缝背景。切肤后短暂保留首帧，避免扫表卡顿，并释放上一皮肤的 RGBA 缓存。")
     names = ["arcade-dashboard", "arcade-carplay-feed"]
     units = [name + ".service" for name in names]
     write_json(STORE / "component.json", dict(meta, files=files, units=[dict(name=u) for u in units],
@@ -79,10 +81,20 @@ def settings():
     descriptor = json.loads((SETTINGS / "mgu-app.json").read_text())
     assert descriptor["version"] == SETTINGS_VERSION
     name = f"arcade_settings@{SETTINGS_VERSION}.src.tgz"
+    dest = STORE.parent / "arcade_settings"
+    with tarfile.open(SETTINGS / name) as archive:
+        files = [dict(path=entry.name, mode=f"{entry.mode:04o}") for entry in archive.getmembers()]
+    for path in [file["path"] for file in files] + ["src/font-cjk.json"]:
+        target = dest / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SETTINGS / path, target)
     shutil.copyfile(SETTINGS / name, OUT / name)
-    return dict(id="arcade_settings", kind="app", version=SETTINGS_VERSION, build="unit", mguHmi=["ID8"],
+    meta = dict(id="arcade_settings", kind="app", version=SETTINGS_VERSION, build="unit", mguHmi=["ID8"],
                 requires={"arcade-dashboard": TOOL_VERSION, "cluster-render": "0.4.0"}, uninstallable=True,
-                title="87 Arcade Settings", description="Choose dashboard layouts, readings and colour thresholds.")
+                title="87 Arcade Settings", description="Choose dashboard layouts, readings and colour thresholds.",
+                releaseNotes="同步仪表设置，应用修正后的实车像素坐标和 M SPORT 宽画幅布局。")
+    write_json(dest / "component.json", dict(meta, files=files))
+    return meta
 
 
 def main():

@@ -4,14 +4,13 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EventEmitter = require('events');
-const { ClusterRender } = require('../../idrive-apps/native/cluster-render/js/cluster_render_client');
-const { initial, ranges, sample, update } = require('../../simulator/profiles');
+const { ClusterRender } = require(require('path').join(process.env.IDRIVE_APPS, 'native/cluster-render/js/cluster_render_client'));
+const { initial, ranges, sample, update } = require(require('path').join(process.env.SIMULATOR_DIR, 'profiles.js'));
 const { catalog, defaults, dataCard, tyreCard, geometry } = require('./settings');
-const { Canvas } = require('../../idrive7-apps/kit/runtime/canvas');
+const { Canvas } = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
 const { GHistory } = require('./g-history');
 const widget = require('./widget');
-const top = widget.transparentTop;
-const {SWEEP_MS, SWEEP_FRAME_MS} = require('../../framework/widgets/runtime');
+const {SWEEP_MS, SWEEP_FRAME_MS} = require('./framework/widgets/runtime');
 let tick, modeChanged, client, probe, exitCode, renders = 0;
 let probeWake, feedSocket, feedWake, sweepWake, mainTick;
 let now = 10000, probeNow = 0, fixture, renderedSample;
@@ -106,7 +105,7 @@ const context = {
             if (fields.tasuModeStatus) fields.tasuModeStatus(0);
             return { shutdown: async () => {} };
         } };
-        if (name.endsWith('/canvas')) return require('../../idrive7-apps/kit/runtime/canvas');
+        if (name.endsWith('/canvas')) return require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
         return name.startsWith('./') ? require(path.join(__dirname, name)) : require(name);
     },
     Date: {now: () => now}, module: { exports: {} }, __dirname, Buffer, console: { log() {}, error(message) { warnings.push(message); } },
@@ -120,7 +119,7 @@ const context = {
     clearInterval() {},
     setTimeout(fn, ms) {
         if (fn.name === 'connect') return feedWake = {fn, ms};
-        if (fn.name === 'frame') return sweepWake = {fn, at: now + ms};
+        if (fn.name === 'frame' || fn.name === 'beginSweep') return sweepWake = {fn, at: now + ms};
         if (ms === 1000) return; // Shutdown deadline.
         assert(!probeWake, 'at most one probe wake can be pending');
         return probeWake = { fn, ms };
@@ -128,7 +127,7 @@ const context = {
     clearTimeout(timer) {
         if (!timer || timer === feedWake) return;
         if (timer === sweepWake) { sweepWake = undefined; return; }
-        if (timer.fn.name === 'frame') return;
+        if (timer.fn.name === 'frame' || timer.fn.name === 'beginSweep') return;
         assert.strictEqual(timer, probeWake);
         probeWake = undefined;
     }
@@ -149,7 +148,7 @@ function advanceSweep() {
             assert.equal(sample(update(initial, {[key]:ranges[key][0], demo:false}), 0)[key], ranges[key][0]);
         }
     }
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../framework/widgets/runtime.js'), 'utf8'), context);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'framework/widgets/runtime.js'), 'utf8'), context);
     context.module.exports.run(__dirname, 'widget');
     for (let i = 0; i < 30 && !modeChanged; i++) await Promise.resolve();
     assert(modeChanged, 'shared runtime establishes mode subscription');
@@ -196,7 +195,7 @@ function advanceSweep() {
             assert(client.layers.has(current), 'keep the old layer while the server readies the new one');
         }
         const layer = client.layers.get(ref);
-        const expectedLayout = mode === 1 ? [560, 125 + top, 1120, 660 - top] : [774, 170 + top, 760, 556 - top];
+        const expectedLayout = mode === 1 ? [590, 270, 1040, 514] : [690, 270, 840, 456];
         assert.deepStrictEqual([layer.opts.x, layer.opts.y, layer.opts.w, layer.opts.h], expectedLayout);
         assert.deepStrictEqual([layer.iw, layer.ih], expectedLayout.slice(2));
         assert.equal(layer.opts.fps, 30);
@@ -232,7 +231,7 @@ function advanceSweep() {
     expected[a + 1] ^= 0xFF;
     expected[b + 3] ^= 0xFF;
     expected[c] ^= 0xFF;
-    const cropOffset = top * stride * 4;
+    const cropOffset = 72 * stride * 4;
     paint = cv => { cv.d[cropOffset + a + 1] ^= 0xFF; cv.d[cropOffset + b + 3] ^= 0xFF; cv.d[cropOffset + c] ^= 0xFF; };
     tick();
     const dirty = client.uploads[client.uploads.length - 1];
@@ -275,7 +274,7 @@ function advanceSweep() {
     const configuredFrame = client.uploads[client.uploads.length - 1];
     assert(!configuredFrame.data.equals(replacement.data), 'settings IPC immediately changes the real widget output');
     const savedShape = client.layers.get(configuredFrame.ref);
-    assert.equal(savedShape.opts.w, 760, 'settings do not replace the registered widget or resize its target');
+    assert.equal(savedShape.opts.w, 840, 'settings do not replace the registered widget or resize its target');
     for (const type of ['data', 'g']) {
         const custom = require('./settings').defaults();
         custom.modes.sport.columns = Array.from({length: 3}, () => type === 'data'
@@ -370,9 +369,10 @@ function advanceSweep() {
         for (let i = 0; i < 30 && !modeChanged; i++) await Promise.resolve();
         if (config) handlers.message({type:'widget-settings', config});
         modeChanged({statusDisplayInstrumentPackM: sport ? 2 : 1});
-        const ref = client.uploads[0].ref, layer = client.layers.get(ref);
+        const openingCount = widget.backdropSpec(config) ? 2 : 1;
+        const ref = client.uploads[openingCount - 1].ref, layer = client.layers.get(ref);
         const ambient = name === 'cyber' || name.startsWith('mecha');
-        const frameTop = widget.frameTop(config);
+        const frameTop = widget.frameTop(config, mode);
         const control = new Canvas(layer.iw, layer.ih + frameTop);
         const cropped = () => Buffer.from(control.d.subarray(frameTop * control.w * 4));
         const buckets = [];
@@ -380,14 +380,22 @@ function advanceSweep() {
         assert.strictEqual(renderedSample.intro, 0, 'prewarm prepares the opening sweep frame');
         client.layerState(ref, 'shown');
         client.emit('target', 'widget1', 'shown');
-        assert.equal(client.uploads.length, 1);
+        assert.equal(client.uploads.length, openingCount);
         client.emit('target', 'widget', 'shown');
         assert.strictEqual(renderedSample.intro, 0);
+        buckets.push({ms:0, bytes:client.wireBytes});
+        lastBytes = client.wireBytes;
+        const pause = require('./framework/widgets/runtime').sweepDelay(client.wireBytes);
+        assert.strictEqual(sweepWake.at, start + pause);
+        now = start + pause;
+        advanceSweep();
         const schedule = [];
         for (let ms = 0; ms <= 5000; ms += 100) schedule.push(ms);
-        for (let ms = SWEEP_FRAME_MS; ms < SWEEP_MS; ms += SWEEP_FRAME_MS) schedule.push(ms);
+        const frames = Math.round(SWEEP_MS / SWEEP_FRAME_MS), sweepTimes = new Set([0]);
+        for (let i = 1; i < frames; i++) sweepTimes.add(Math.round(i * SWEEP_MS / frames));
+        schedule.push(...sweepTimes);
         for (const ms of Array.from(new Set(schedule)).sort((a, b) => a - b)) {
-            now = start + ms;
+            now = start + pause + ms;
             if (ms && ms % 100 === 0) { advanceData(); mainTick(); }
             advanceSweep();
             if (ms === 400 || ms === 1200) {
@@ -396,22 +404,22 @@ function advanceSweep() {
                 client.emit('target', 'widget', 'shown');
                 assert.equal(renders, before, 'widget navigation never restarts the sweep');
             }
-            if (ms < SWEEP_MS && ms % SWEEP_FRAME_MS === 0 || ms >= SWEEP_MS && (ms - SWEEP_MS) % step === 0) {
+            if (sweepTimes.has(ms) || ms >= SWEEP_MS && (ms - SWEEP_MS) % step === 0) {
                 if (ms < SWEEP_MS) assert.equal(renderedSample.intro, ms / SWEEP_MS);
                 else if (ambient) assert.deepStrictEqual(Object.assign({}, renderedSample),
-                    Object.assign({}, snapshot, {ambientMs: now}), 'ambient effects use the monotonic timestamp');
+                    Object.assign({}, snapshot, {ambientMs: context.process.uptime() * 1000}), 'ambient effects use the monotonic timestamp');
                 else assert.strictEqual(renderedSample, snapshot, 'steady state passes the original snapshot through');
                 // Reconstructing every normal draw also checks the final patch on the live layer.
                 const expected = Object.assign({}, snapshot);
                 if (ms < SWEEP_MS) expected.intro = ms / SWEEP_MS;
-                if (ambient) expected.ambientMs = now;
+                if (ambient) expected.ambientMs = context.process.uptime() * 1000;
                 widget.render(control, expected, config);
                 assert(layer.image.equals(cropped()), mode + ' patch reconstruction at ' + ms);
             }
             // The first window includes the full prewarm upload and the target-shown patch.
-            buckets.push({ms, bytes: client.wireBytes - lastBytes});
+            buckets.push({ms: ms + pause, bytes: client.wireBytes - lastBytes});
             lastBytes = client.wireBytes;
-            while (buckets[0].ms <= ms - 1000) buckets.shift();
+            while (buckets[0].ms <= ms + pause - 1000) buckets.shift();
             const bytes = buckets.reduce((a, b) => a + b.bytes, 0);
             if (ms < SWEEP_MS + 1000) introPeak = Math.max(introPeak, bytes);
             else steadyPeak = Math.max(steadyPeak, bytes);
@@ -424,7 +432,7 @@ function advanceSweep() {
             handlers.message({type:'widget-settings', config: Object.assign({}, config, {theme:'stock'})});
             const replacement = client.uploads[client.uploads.length - 1];
             assert.notStrictEqual(replacement.ref, ref, 'changing the crop opens a replacement image');
-            assert.equal(client.layers.get(replacement.ref).ih, control.h - top);
+            assert.equal(client.layers.get(replacement.ref).ih, control.h - widget.frameTop(null, mode));
             assert(client.layers.has(ref), 'the full-height image remains until the replacement is visible');
             client.layerState(replacement.ref, 'shown');
             assert(!client.layers.has(ref));
@@ -501,7 +509,7 @@ function advanceSweep() {
     const road = Array.from(client.layers.entries())[0];
     assert.strictEqual(road[1].opts.target, 'arcade87');
     client.layerState(road[0], 'shown');
-    const alpha = (entry, v) => entry[1].image[(entry[1].iw * (v.y - top) + v.x) * 4 + 3];
+    const alpha = (entry, v) => entry[1].image[(entry[1].iw * (v.y - (entry[1].opts.w === 840 ? 72 : 94)) + v.x) * 4 + 3];
     const roadWindow = widget.carplayViewport('road', config);
     const roadCard = geometry('road', config.modes.road)[0];
     client.emit('target', 'arcade87', 'shown');
@@ -509,10 +517,12 @@ function advanceSweep() {
     assert.strictEqual(intro.introActive, true);
     assert.strictEqual(intro.mode, 'road');
     assert.deepStrictEqual(intro.rect, {
-        x:560 + roadCard.x + 6, y:125 + roadCard.y + 8, w:(roadCard.w - 12) & ~3, h:(roadCard.h - 14) & ~3
+        x:590 + roadCard.x + 6, y:176 + roadCard.y + 8, w:(roadCard.w - 12) & ~3, h:(roadCard.h - 14) & ~3
     });
     feedSocket.state('ready', intro.revision);
     assert.equal(alpha(road, roadWindow), 255, 'matching ready during intro stays opaque');
+    now = sweepWake.at;
+    advanceSweep();
     now += SWEEP_MS;
     tick(); tick();
     const live = feedSocket.layout();
@@ -542,7 +552,7 @@ function advanceSweep() {
     const sportLayer = Array.from(client.layers.entries()).find(entry => entry[0] !== road[0]);
     const sportWindow = widget.carplayViewport('sport', moved), sportLayout = feedSocket.layout();
     assert.equal(alpha(road, movedWindow), 255, 'old layer is opaque while replacement prewarms');
-    assert.deepStrictEqual(sportLayout.rect, Object.assign({}, sportWindow, {x:774 + sportWindow.x, y:170 + sportWindow.y}));
+    assert.deepStrictEqual(sportLayout.rect, Object.assign({}, sportWindow, {x:690 + sportWindow.x, y:198 + sportWindow.y}));
     client.layerState(sportLayer[0], 'shown');
     feedSocket.state('ready', sportLayout.revision);
     assert.equal(alpha(sportLayer, sportWindow), 0);
@@ -584,9 +594,9 @@ function advanceSweep() {
     client.emit('target','arcade87','shown');
     handlers.message({type:'widget-settings',config:aero});
     const entries=Array.from(client.layers.entries());
-    const bg=entries.find(pair=>pair[1].opts.w===2240);
+    const bg=entries.find(pair=>pair[1].opts.w===1376);
     const hud=entries.find(pair=>pair[1].opts.z===1);
-    assert.deepStrictEqual([bg[1].iw,bg[1].ih,bg[1].fps || bg[1].opts.fps],[1120,448,1]);
+    assert.deepStrictEqual([bg[1].iw,bg[1].ih,bg[1].fps || bg[1].opts.fps],[688,313,1]);
     client.layerState(hud[0],'shown');
     const uploadCount=()=>client.uploads.filter(u=>u.ref===bg[0]).length;
     assert.strictEqual(uploadCount(),1);
@@ -597,7 +607,7 @@ function advanceSweep() {
     feedSocket.state('ready',liveSlot.revision);
     const slot=widget.carplayViewport('sport',aero);
     assert.strictEqual(hud[1].image[4*(slot.y*hud[1].iw+slot.x)+3],0);
-    const texel=4*((liveSlot.rect.y/2)*1120+liveSlot.rect.x/2)+3;
+    const texel=4*(Math.floor((liveSlot.rect.y-166)/2)*688+Math.floor((liveSlot.rect.x-392)/2))+3;
     assert.strictEqual(bg[1].image[texel],0);
     feedSocket.state('waiting',liveSlot.revision);
     assert.strictEqual(bg[1].image[texel],255);

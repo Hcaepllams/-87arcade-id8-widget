@@ -8,23 +8,28 @@ const { thresholdCatalog } = require('./settings');
 const { GHistory } = require('./g-history');
 const { text, textWidth } = require('./font-draw');
 // Keep the navigation clearance transparent in both placements.
-const TRANSPARENT_TOP = 150;
-const logo = require('./assets/logo.json');
-const pixels = fs.readFileSync(path.join(__dirname, 'assets/logo.rgba'));
-// Sample only the original wordmark; leave the supplied logo asset untouched.
-const wordmark = { x: 35, y: 252, width: 425, height: 178 };
-const titlePixels = Buffer.alloc(wordmark.width * wordmark.height * 4);
-for (let y = 0; y < wordmark.height; y++) {
-    const start = ((wordmark.y + y) * logo.width + wordmark.x) * 4;
-    pixels.copy(titlePixels, y * wordmark.width * 4, start, start + wordmark.width * 4);
+const {themeFor} = require('./themes');
+function frameTop(config, mode) {
+    return themeFor(config).family ? 0 : mode === 'sport' ? 72 : 94;
 }
-// The PDF export has a black matte. Recover straight alpha once at source resolution.
-for (let i = 0; i < titlePixels.length; i += 4) {
-    const alpha = Math.max(titlePixels[i], titlePixels[i + 1], titlePixels[i + 2]);
-    titlePixels[i + 3] = alpha;
-    if (alpha) {
-        for (let channel = 0; channel < 3; channel++) {
-            titlePixels[i + channel] = Math.round(titlePixels[i + channel] * 255 / alpha);
+const logo = require('./assets/logo.json');
+const wordmark = { x: 35, y: 252, width: 425, height: 178 };
+let titlePixels;
+function loadWordmark() {
+    const pixels = fs.readFileSync(path.join(__dirname, 'assets/logo.rgba'));
+    titlePixels = Buffer.alloc(wordmark.width * wordmark.height * 4);
+    for (let y = 0; y < wordmark.height; y++) {
+        const start = ((wordmark.y + y) * logo.width + wordmark.x) * 4;
+        pixels.copy(titlePixels, y * wordmark.width * 4, start, start + wordmark.width * 4);
+    }
+    // The PDF export has a black matte. Recover straight alpha once at source resolution.
+    for (let i = 0; i < titlePixels.length; i += 4) {
+        const alpha = Math.max(titlePixels[i], titlePixels[i + 1], titlePixels[i + 2]);
+        titlePixels[i + 3] = alpha;
+        if (alpha) {
+            for (let channel = 0; channel < 3; channel++) {
+                titlePixels[i + channel] = Math.round(titlePixels[i + channel] * 255 / alpha);
+            }
         }
     }
 }
@@ -76,6 +81,7 @@ function gPosition(lat, longitudinal, x, y, radius) {
 }
 
 function drawWordmark(cv, titleWidth, titleY, centerX = cv.w / 2) {
+    if (!titlePixels) loadWordmark();
     const titleHeight = titleWidth * wordmark.height / wordmark.width;
     // Canvas.drawImage forces opaque alpha, so scale the transparent crop before blitting it.
     const mark = new cv.constructor(titleWidth, Math.round(titleHeight));
@@ -110,21 +116,21 @@ for (const t of thresholdCatalog) {
 
 const layouts = {
     road: {
-        panels: [[48, 152, 314, 492], [376, 152, 368, 492], [758, 152, 314, 492]],
-        wheelX: [468, 652], wheelY: [248, 408], guideY: 328,
+        panels: [[14, 94, 310, 500], [338, 94, 364, 500], [716, 94, 310, 500]],
+        wheelX: [428, 612], wheelY: [190, 350], guideY: 270,
         pressureSize: 56, pressureUnit: 20, pressureGap: 6, tyreSize: 30, tyreUnit: 20, tyreOffset: 42,
-        temperature: { left: 68, right: 342, top: 172, row: 116, size: 56, unitSize: 20, labelSize: 20,
+        temperature: { left: 34, right: 304, top: 114, row: 116, size: 56, unitSize: 20, labelSize: 20,
             showBars: true, barHeight: 7, labelOffset: 48, valueOffset: 58, barOffset: 76, unitGap: 8 },
-        power: { left: 778, right: 1052, top: 186, row: 152, size: 56, unitSize: 20, labelSize: 20,
+        power: { left: 736, right: 1006, top: 128, row: 152, size: 56, unitSize: 20, labelSize: 20,
             showBars: true, barHeight: 7, labelOffset: 54, valueOffset: 64, barOffset: 88, unitGap: 8 },
-        mark: [220, 514, 560], statusY: 632
+        mark: [220, 462, 520], statusY: 582
     },
     sport: {
-        panels: [[22, 154, 200, 394], [230, 154, 312, 394], [550, 154, 200, 394]],
-        wheelX: [74, 170], wheelY: [224, 352], guideY: 286,
+        panels: [[12, 72, 232, 448], [254, 72, 332, 448], [596, 72, 232, 448]],
+        wheelX: [72, 184], wheelY: [164, 314], guideY: 239,
         pressureSize: 40, pressureUnit: 15, pressureGap: 4, tyreSize: 26, tyreOffset: 32,
-        power: { left: 562, right: 738, top: 166, row: 51, gap: 14, size: 38, unitSize: 15, labelSize: 16, showBars: false },
-        mark: [150, 442, 122], statusY: 538
+        power: { left: 610, right: 814, top: 84, row: 59, gap: 14, size: 38, unitSize: 15, labelSize: 16, showBars: false },
+        mark: [162, 420, 128], statusY: 512
     }
 };
 
@@ -155,7 +161,7 @@ function powertrain(cv, data, { left, right, top, row, gap = 0, size, unitSize, 
     });
 }
 
-const gx = 386, gy = 298, r = 108;
+const gx = 420, gy = 246, r = 114;
 const scaleText = ['1g', gx + 40, gy - 72, 15, '#93afc7', {}];
 
 function gDirection(cv, value, x, y, align, size, skin) {
@@ -166,7 +172,7 @@ function gDirection(cv, value, x, y, align, size, skin) {
     text(cv, live ? fmt(active ? value : 0, 2) + 'g' : '--g', x, y, size, tint, {font: 'num', align});
 }
 
-function gMeter(cv, data, { x = gx, y = gy, radius = r, totalY = 512, totalSize = 48, directionSize = 16, directionGap = 0 } = {},
+function gMeter(cv, data, { x = gx, y = gy, radius = r, totalY = 482, totalSize = 48, directionSize = 16, directionGap = 0 } = {},
     anim, skin = stock) {
     const gLat = data.valid && Number.isFinite(data.gLat) ? data.gLat : NaN;
     const gLong = data.valid && Number.isFinite(data.gLong) ? data.gLong : NaN;
@@ -239,9 +245,24 @@ function staticLayer(Canvas, w, h, layout, sport) {
     return {pixels: layer.d, base, body};
 }
 
-const staticPixels = {};
+let staticPixels = {}, activeTheme;
+const configured = require('./configured-render');
+function activate(config) {
+    // The legacy and configured stock renderers own separate full-size buffers.
+    const theme = config ? config.theme : 'legacy-stock';
+    if (theme === activeTheme) return;
+    activeTheme = theme;
+    staticPixels = {};
+    titlePixels = null;
+    configured.release();
+}
+function renderBackdrop(cv, config, mode) {
+    activate(config);
+    return configured.renderBackdrop(cv, config, mode);
+}
 function render(cv, data, settings) {
-    if (settings) return require('./configured-render').render(cv, data, settings, { drawWordmark, gMeter, gPosition });
+    activate(settings);
+    if (settings) return configured.render(cv, data, settings, { drawWordmark, gMeter, gPosition });
     const sport = data.mode === 'sport';
     const mode = sport ? 'sport' : 'road', layout = layouts[mode];
     if (!staticPixels[mode]) staticPixels[mode] = staticLayer(cv.constructor, cv.w, cv.h, layout, sport);
@@ -277,5 +298,14 @@ function createPreviewData() {
     const history = new GHistory();
     return data => history.sample(data.gLat, data.gLong, data.valid);
 }
-const backdropSize = config => require('./themes').hasBackdrop(config) ? {w:1120,h:448} : null;
-module.exports = { supportsSweep: config => !config || config.theme !== 'calibrate', hasAmbient: config => !!config && config.theme === 'aerogp', backdropSize, renderBackdrop: require('./configured-render').renderBackdrop, TRANSPARENT_TOP, render, temperatureStyle, temperatureIcon, drawWordmark, createPreviewData };
+function backdropSpec(config) {
+    const family = themeFor(config).family;
+    if (!family) return null;
+    return family === 'calibrate' ? {x:0,y:0,w:2240,h:896,iw:1120,ih:448}
+        : {x:392,y:166,w:1376,h:626,iw:688,ih:313};
+}
+function backdropSize(config) {
+    const spec = backdropSpec(config);
+    return spec && {w:spec.iw, h:spec.ih};
+}
+module.exports = { supportsSweep: config => !config || config.theme !== 'calibrate', hasAmbient: config => !!config && config.theme === 'aerogp', activate, backdropSpec, backdropSize, renderBackdrop, frameTop, render, temperatureStyle, temperatureIcon, drawWordmark, createPreviewData };

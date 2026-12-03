@@ -63,28 +63,27 @@ def formula(w):
 
 def backdrop():
     src = Image.open(ROOT/'artifacts/aerogp-redesign/bg-aerogp-ultrawide-raw.jpg')
-    top = 96
-    # Keep the outer vertical crop at 2.5:1. Reframe the canopy and dash inside it
-    # so both mode windows share the physical slit and the dark instrument surface.
-    im = Image.new('RGB',(1120,448))
-    stops = [(top,0),(204,96),(259,123),(400,164),(top+src.width/2.5,448)]
+    # The photograph's dark slit occupies source rows 204..257. Keep those
+    # rows at their measured global height and fit the lower cockpit beneath.
+    im = Image.new('RGB',(688,313))
+    stops = [(150,0),(204,19),(258,46),(402,71),(src.height,313)]
     for (sy,y),(end,bottom) in zip(stops,stops[1:]):
-        im.paste(src.resize((1120,bottom-y),Image.Resampling.LANCZOS,(0,sy,src.width,end)),(0,y))
+        im.paste(src.resize((688,bottom-y),Image.Resampling.LANCZOS,(0,sy,src.width,end)),(0,y))
     im = quantize(im.convert('RGBA'))
     # Trace every dark row through the central slit and inset the shared safe area.
     runs = []
-    for y in range(89,130):
+    for y in range(19,46):
         left = right = im.width//2
         if max(im.getpixel((left,y))[:3]) > 12: continue
         while max(im.getpixel((left-1,y))[:3]) <= 12: left -= 1
         while max(im.getpixel((right+1,y))[:3]) <= 12: right += 1
-        if right-left > 300: runs.append((left,right,y))
+        if right-left > 160: runs.append((left,right,y))
     l,r = max(a for a,b,y in runs)+2,min(b for a,b,y in runs)-1
-    visor = dict(x=2*l,y=2*runs[0][2],w=2*(r-l),h=2*(runs[-1][2]-runs[0][2]+1))
+    visor = dict(x=392+2*l,y=166+2*runs[0][2],w=2*(r-l),h=2*(runs[-1][2]-runs[0][2]+1))
     stem = ASSETS/'themes/aerogp-backdrop'
     stem.with_suffix('.rgba.z').write_bytes(zlib.compress(im.tobytes(),9))
-    stem.with_suffix('.json').write_text(json.dumps(dict(w=1120,h=448,visor=visor,
-        slitRows=[[2*a,2*b+2,2*y] for a,b,y in runs]))+'\n')
+    stem.with_suffix('.json').write_text(json.dumps(dict(w=688,h=313,visor=visor,
+        slitRows=[[392+2*a,392+2*b+2,166+2*y] for a,b,y in runs]))+'\n')
     return visor
 
 
@@ -95,10 +94,10 @@ def bake(mode,w,h,car_width,visor):
     def face(name,x,y,right,bottom):
         r = dict(x=x,y=y,w=right-x,h=bottom-y)
         regions[name] = dict(rect=r,bounds=r.copy(),outline=[(x,y),(right-1,y),(right-1,bottom-1),(x,bottom-1)])
-    vx,vy = visor['x']-(774 if sport else 560),visor['y']-(170 if sport else 125)
+    vx,vy = visor['x']-(690 if sport else 590),visor['y']-(198 if sport else 176)
     face('visor',vx,vy,vx+visor['w'],vy+visor['h'])
-    top,bottom = (120,440) if sport else (171,530)
-    margin = 14 if sport else 22
+    top,bottom = (116,411) if sport else (138,464)
+    margin = 18 if sport else 22
     gap = 12 if sport else 18
     width = (w-2*margin-2*gap)//3
     for i,name in enumerate(('left','center','right')):
@@ -126,9 +125,9 @@ def bake(mode,w,h,car_width,visor):
     compiler="""
 const fs=require('fs');
 const [mode,dir]=process.argv.slice(1);
-const {Canvas}=require('./idrive7-apps/kit/runtime/canvas');
-const {settings}=require('./simulator/cyber-review');
-const {compose}=require('./apps/club-dashboard/aerogp-render');
+const {Canvas}=require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
+const {settings}=require(require('path').join(process.env.SIMULATOR_DIR, 'cyber-review'));
+const {compose}=require('./aerogp-render');
 const meta=JSON.parse(fs.readFileSync(dir+'/meta.json'));
 const layout=settings('aerogp',mode).modes[mode];
 const cv=new Canvas(meta.width,meta.height);
@@ -154,5 +153,6 @@ process.stdout.write(Buffer.from(cv.d));
 if __name__=='__main__':
     (ASSETS/'fonts/aerogp-label.json').write_text(json.dumps(dict(sizes=[atlas(n) for n in (8,10,12,14,16,20)]),separators=(',',':'))+'\n')
     visor=backdrop()
-    bake('road',1120,660,104,visor)
-    bake('sport',760,556,70,visor)
+    bake('road',1040,608,104,visor)
+    bake('sport',840,528,80,visor)
+    subprocess.run(["node", str(Path(__file__).with_name("bake-default-plans.js")), "aerogp"], check=True)

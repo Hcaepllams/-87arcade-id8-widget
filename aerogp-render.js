@@ -1,10 +1,11 @@
 'use strict';
 const fs=require('fs'), path=require('path'), zlib=require('zlib');
+const {applyFactoryPixels}=require('./themes');
 const {catalog,capacity}=require('./settings');
 const {motion,sweepLevel,fraction,tintFor,opacity}=require('./cluster-draw');
 const {number,label}=require('./aerogp-font');
 const metrics=new Map(catalog.map(m=>[m.key,m]));
-const scenes={};
+let scenes={};
 const pearl='#F1F6FF', mint='#56E9CC', muted='#A8C3DB', amber='#FFDC3D';
 const spectrum=['#376BF2','#328DFF','#2DE6AF','#FFE041','#FFA231','#FB3450'];
 function screen(meta,layout,i) {
@@ -107,7 +108,7 @@ function compose(cv,mode,layout,meta) {
     const total={x:cx+49,y:bay.y+bay.h*.49,size:bay.h*.41,limit:110};
     label(cv,'TOTAL G',cx-14,total.y-4,13,mint,'right');
     const visor=meta.regions.visor.rect;
-    label(cv,'AI-87',visor.x+visor.w/2-120,visor.y+visor.h*.53,Math.min(12,visor.w*.052),pearl);
+    label(cv,'AI-87',visor.x+visor.w*.16,visor.y+visor.h*.53,Math.min(12,visor.w*.052),pearl);
     return layout.columns.map((card,i)=>{
         const r=screen(meta,layout,i);
         let plan;
@@ -129,7 +130,11 @@ function build(cv,mode,config,key) {
     const layout=config.modes[mode],display=new cv.constructor(cv.w,cv.h);
     display.d.set(base);
     let plans=meta.plans;
-    if(JSON.stringify(layout.columns)!==JSON.stringify(meta.columns)||layout.primary!==meta.primary) {
+    if (JSON.stringify([layout.primary, layout.columns]) === meta.factory.key) {
+        applyFactoryPixels(base, meta.factory);
+        display.d.set(base);
+        plans = meta.factory.plans;
+    } else if(JSON.stringify(layout.columns)!==JSON.stringify(meta.columns)||layout.primary!==meta.primary) {
         const restore=zlib.inflateSync(Buffer.from(meta.restore,'base64'));
         for(let i=0;i<base.length;i++) display.d[i]^=restore[i];
         plans=compose(display,mode,layout,meta);
@@ -285,11 +290,8 @@ function render(cv,data,config,draw,mode,skin) {
         }
     }
 }
-let backdrop;
-function renderBackdrop(cv,config) {
-    if(!config || config.theme!=='aerogp') return false;
-    if(!backdrop) backdrop=zlib.inflateSync(fs.readFileSync(path.join(__dirname,'assets/themes/aerogp-backdrop.rgba.z')));
-    cv.d.set(backdrop);
-    return true;
+function release() {
+    scenes = {};
 }
-module.exports={renderBackdrop,render,compose,chassisDatum,viewport};
+
+module.exports={release,render,compose,chassisDatum,viewport};

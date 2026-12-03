@@ -4,7 +4,7 @@
     {
       "id": "arcade-dashboard",
       "kind": "tool",
-      "version": "0.2.3",
+      "version": "0.2.4",
       "mguHmi": [
         "ID8"
       ],
@@ -15,12 +15,13 @@
       "uninstallable": true,
       "title": "87 Arcade Cluster",
       "description": "Vehicle readings and eleven cluster themes, including a screen calibration target.",
+      "releaseNotes": "修复实车像素坐标和 M SPORT 宽画幅，所有皮肤使用无缝背景。切肤后短暂保留首帧，避免扫表卡顿，并释放上一皮肤的 RGBA 缓存。",
       "artifact": {
-        "name": "arcade-dashboard@0.2.3.tgz",
-        "size": 9035946,
-        "sha256": "5167c574cbfe694d765c536a5516aa02b86cde1e47edd1fc759e2bf398885fe4",
-        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade-dashboard@0.2.3.tgz",
-        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade-dashboard@0.2.3.tgz"
+        "name": "arcade-dashboard@0.2.4.tgz",
+        "size": 8435652,
+        "sha256": "934a56bda4cb505d8c136185fbfe19d5eb14f4afa7a0091aeec75397508e205d",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.4/arcade-dashboard@0.2.4.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.4/arcade-dashboard@0.2.4.tgz"
       },
       "icon": "87-arcade.png",
       "iconSize": 7503,
@@ -39,24 +40,25 @@
     {
       "id": "arcade_settings",
       "kind": "app",
-      "version": "0.2.2",
+      "version": "0.2.3",
       "build": "unit",
       "mguHmi": [
         "ID8"
       ],
       "requires": {
-        "arcade-dashboard": "0.2.3",
+        "arcade-dashboard": "0.2.4",
         "cluster-render": "0.4.0"
       },
       "uninstallable": true,
       "title": "87 Arcade Settings",
       "description": "Choose dashboard layouts, readings and colour thresholds.",
+      "releaseNotes": "同步仪表设置，应用修正后的实车像素坐标和 M SPORT 宽画幅布局。",
       "artifact": {
-        "name": "arcade_settings@0.2.2.tgz",
+        "name": "arcade_settings@0.2.3.tgz",
         "size": 222274,
-        "sha256": "587e7768ebae7baf119119b8ed40a47493013bc25ab101711a6c5c7858ffefb2",
-        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade_settings@0.2.2.src.tgz",
-        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade_settings@0.2.2.src.tgz"
+        "sha256": "8694ad61b2408f0d550676167375867daeee9a187a4a70b84652adacaa662d9a",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.4/arcade_settings@0.2.3.src.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.4/arcade_settings@0.2.3.src.tgz"
       },
       "icon": "87-arcade.png",
       "iconSize": 7503,

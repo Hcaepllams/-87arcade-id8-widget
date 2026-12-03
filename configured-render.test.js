@@ -1,11 +1,11 @@
 "use strict";
 const assert = require('assert');
-const { Canvas } = require('../../idrive7-apps/kit/runtime/canvas');
+const { Canvas } = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
 const { render } = require('./render');
 const { carplayViewport } = require('./widget');
 const { text, textWidth } = require('./font-draw');
 const { defaults, geometry, capacity, dataCard, tyreCard, catalog, validate } = require('./settings');
-const { initial, sample } = require('../../simulator/profiles');
+const { layouts, initial, sample } = require(require('path').join(process.env.SIMULATOR_DIR, 'profiles.js'));
 const { GHistory } = require('./g-history');
 const labelAtlas = require('./assets/fonts/arcade-label.json');
 for (const face of labelAtlas.sizes) for (const ch of 'CARPLAYWAITING') assert(face.glyphs[ch.charCodeAt(0)]);
@@ -20,7 +20,7 @@ for (const mode of ['road', 'sport']) for (const count of [1, 2, 3]) {
             const {cv, staticText} = trace(mode);
             cv._onText = (s, x, y, size, color, opts) => {
                 assert(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(size));
-                assert(y >= 152 && y < cv.h, 'text remains below navigation and above bottom edge');
+                assert(y + layouts[mode].y >= 270 && y < cv.h, 'text remains below navigation and above bottom edge');
                 const width = textWidth(s, size, opts);
                 const left = opts && opts.align === 'right' ? x - width : opts && opts.align === 'center' ? x - width / 2 : x;
                 assert(left >= 0 && left + width <= cv.w, 'complete text remains in the widget');
@@ -28,7 +28,7 @@ for (const mode of ['road', 'sport']) for (const count of [1, 2, 3]) {
             const data = sample(Object.assign({}, initial, {mode, demo: false}), 0);
             render(cv, data, config);
             assert(cv.d.some(Boolean));
-            assert(!cv.d.subarray(0, (mode === 'sport' ? 154 : 152) * cv.w * 4).some(Boolean));
+            assert(!cv.d.subarray(0, (mode === 'sport' ? 72 : 94) * cv.w * 4).some(Boolean));
             const rects = geometry(mode, layout);
             rects.forEach((r, i) => { assert(r.x >= 0 && r.x + r.w <= cv.w); assert(capacity(mode, layout, i) >= 3); });
             const window = carplayViewport(mode, config);
@@ -96,7 +96,7 @@ function trace(mode) {
         fillRect(...args) { ops.push(['fill', ...args]); super.fillRect(...args); }
         blit(...args) { ops.push(['mark', ...args]); super.blit(...args); }
     }
-    const cv = new ObservedCanvas(mode === 'sport' ? 760 : 1120, mode === 'sport' ? 556 : 660);
+    const cv = new ObservedCanvas(layouts[mode].w, layouts[mode].h);
     cv._onText = (...args) => liveText.push(args);
     return {cv, ops, staticText, liveText};
 }
@@ -168,7 +168,7 @@ for (const mode of ['road', 'sport']) {
         assert(bounds(extremes.staticText[i * 2]).right < bounds(value).left);
         assert(bounds(value).right < bounds(extremes.staticText[i * 2 + 1]).left);
     }
-    assert(extremes.liveText[0][3] < 38, 'wide boost reading shrinks on the narrow card');
+    assert.equal(extremes.liveText[0][3], 38, 'the wider SPORT card fits the full-size boost reading');
     narrowed.modes.sport.columns = [narrowed.modes.sport.columns[0]];
     narrowed.modes.sport.primary = null;
     const restored = trace(mode);
@@ -306,7 +306,7 @@ for (const mode of ['road', 'sport']) {
 }
 
 for (const mode of ['road', 'sport']) {
-    const config = defaults(), sport = mode === 'sport', cv = new Canvas(sport ? 760 : 1120, sport ? 556 : 660);
+    const config = defaults(), sport = mode === 'sport', cv = new Canvas(layouts[mode].w, layouts[mode].h);
     const data = sample(Object.assign({}, initial, {mode}), 3), steps = 14;
     render(cv, data, config);
     const steady = Buffer.from(cv.d);
@@ -369,7 +369,9 @@ for (const mode of ['road', 'sport']) {
     layout.primary = 1;
     render(cv, data, config);
     // Measure the bright cyan chassis outline between the pods, excluding the wheels and reticles.
-    const cx = sport ? 127 : 179, cy = sport ? 303 : 360;
+    const tyreWindow = require('./cyber-render').viewport(mode, layout, 0);
+    const cx = Math.round(tyreWindow.x + tyreWindow.w / 2);
+    const cy = sport ? 306 : 356;
     let left = cv.w, right = 0, top = cv.h, bottom = 0;
     for (let y = cy - (sport ? 110 : 156); y <= cy + (sport ? 110 : 156); y++) {
         for (let x = cx - (sport ? 48 : 69); x <= cx + (sport ? 48 : 69); x++) {
@@ -410,9 +412,9 @@ for (const mode of ['road', 'sport']) {
     }
     render(cv, Object.assign({}, data, {rpm: 3050}), config);
     assert(Buffer.from(cv.d).equals(Buffer.from(steady)), 'RPM alone does not alter the cockpit');
-    const cutX = 1538, cutY = 726;
+    const cutX = 1534, cutY = 730;
     if (sport) for (let y = 0; y < cv.h; y++) for (let x = 0; x < cv.w; x++) {
-        if (cv.d[(y * cv.w + x) * 4 + 3]) assert(x + 774 < cutX && y + 170 < cutY);
+        if (cv.d[(y * cv.w + x) * 4 + 3]) assert(x + 690 < cutX && y + 198 < cutY);
     }
     for (const columns of [
         [{type:'carplay'}],
@@ -440,7 +442,7 @@ if (process.argv.includes('--review')) {
         ['road', defaults()], ['sport', defaults()], ['road-20metrics', fullConfig('road', 20)],
         ['sport-intro-30', defaults(), 0.30], ['sport-intro-65', defaults(), 0.65], ['road-intro-40', defaults(), 0.40]
     ]) {
-        const mode = name.split('-')[0], cv = new Canvas(mode === 'sport' ? 760 : 1120, mode === 'sport' ? 556 : 660);
+        const mode = name.split('-')[0], cv = new Canvas(layouts[mode].w, layouts[mode].h);
         let t = 0, data;
         const history = new GHistory(() => t);
         for (; t <= 10500; t += 100) {

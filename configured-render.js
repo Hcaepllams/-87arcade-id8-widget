@@ -2,6 +2,8 @@
 const { catalog, geometry, capacity } = require('./settings');
 const style = require('./cluster-draw');
 const { text, textWidth } = require('./font-draw');
+const fs = require('fs'), path = require('path'), zlib = require('zlib');
+const {themeFor, unitPalettes} = require('./themes');
 const calibrate = require('./calibrate-render');
 const aero = require('./aerogp-render');
 const frame = require('./frame-render');
@@ -9,7 +11,7 @@ const mecha = require('./mecha-render');
 const cyber = require('./cyber-render');
 const metrics = new Map(catalog.map(m => [m.key, m]));
 const wheels = ['FL', 'FR', 'RL', 'RR'];
-const cache = {};
+let cache = {};
 const num = {font: 'num', align: 'right'};
 const rightAlign = {align: 'right'};
 const centerAlign = {align: 'center'};
@@ -216,4 +218,22 @@ function render(cv, data, config, draw) {
     if (!data.valid) text(cv, data.stale ? 'DATA STALE' : 'NO DATA', cv.w - (mode === 'sport' ? 22 : 48), cv.h - 4,
         14, skin.id === 'stock' ? '#ff4d45' : skin.hot, {align: 'right', spacing: 1});
 }
-module.exports = { renderBackdrop: (cv, config) => config && config.theme === 'calibrate' ? calibrate.renderBackdrop(cv) : aero.renderBackdrop(cv, config), render, carplayViewport };
+let backdrop;
+function renderBackdrop(cv, config) {
+    const {id, family} = themeFor(config);
+    if (!family) return false;
+    if (family === 'calibrate') return calibrate.renderBackdrop(cv);
+    if (!backdrop) {
+        const stem = family === 'mecha' ? family : id.replace('_', '-');
+        backdrop = zlib.inflateSync(fs.readFileSync(path.join(__dirname, 'assets/themes', stem + '-backdrop.rgba.z')));
+        if (unitPalettes[id]) mecha.tintLayer(backdrop, unitPalettes[id]);
+    }
+    cv.d.set(backdrop);
+    return true;
+}
+function release() {
+    backdrop = null;
+    cache = {};
+    for (const renderer of [calibrate, aero, frame, mecha, cyber]) renderer.release();
+}
+module.exports = { release, renderBackdrop, render, carplayViewport };

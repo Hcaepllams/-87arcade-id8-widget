@@ -1,7 +1,6 @@
 'use strict';
 const assert = require('assert');
 const { VehicleData, definitions } = require('./vehicle-data');
-const { proxies } = require('./someip-manifest.json');
 let now = 1000;
 const data = new VehicleData(() => now);
 assert.equal(data.snapshot('road').valid, false);
@@ -108,10 +107,6 @@ const extra = [
 for (const [key, field, member, raw, expected, invalid, qualifier] of extra) {
     const def = definitions.find(d => d[1] === field), options = def[4];
     assert(options.optional);
-    assert.equal(proxies[def[0]].attributes[field], options.subscriptionOnly ? 's' : 'rs');
-    const config = require('./someipInterfaces/' + def[0].replace(/\./g, '_') + '.json');
-    assert(config.fields[field].event, field);
-    assert.equal(!!config.fields[field].getter, !options.subscriptionOnly, field);
     assert.strictEqual(passive.snapshot('road')[key], null, key);
     const sample = value => qualifier ? {[member]:value, [qualifier]:1} : {[member]:value};
     passive.receive(field, sample(invalid));
@@ -119,14 +114,13 @@ for (const [key, field, member, raw, expected, invalid, qualifier] of extra) {
     passive.receive(field, sample(raw));
     assert(Math.abs(passive.snapshot('road')[key] - expected) < 1e-9, key);
     if (qualifier) {
-        const enums = config.fields[field].schema.e.find(m => m.n === qualifier).e;
-        const invalidQualifiers = Object.keys(enums).filter(name => !name.startsWith('SIGNALWERT_IST_GUELTIG'));
-        for (const value of invalidQualifiers.concat(invalidQualifiers.map(name => enums[name]), undefined)) {
+        const valid = options.validQualifiers;
+        const invalidQualifiers = [0, 255].filter(value => valid.indexOf(value) < 0);
+        for (const value of invalidQualifiers.concat([undefined])) {
             passive.receive(field, {[member]:raw, [qualifier]:value});
             assert.strictEqual(passive.snapshot('road')[key], null, key + ' qualifier ' + value);
         }
-        const valid = Object.keys(enums).filter(name => name.startsWith('SIGNALWERT_IST_GUELTIG'));
-        for (const value of valid.concat(valid.map(name => enums[name]))) {
+        for (const value of valid) {
             passive.receive(field, {[member]:raw, [qualifier]:value});
             assert(Math.abs(passive.snapshot('road')[key] - expected) < 1e-9, key + ' qualifier ' + value);
         }

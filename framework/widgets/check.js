@@ -42,7 +42,7 @@ function removeFixture(dir) {
     try {
         const apps = path.join(tmp, 'apps'); fs.mkdirSync(apps);
         const state = path.join(tmp, 'registry.json'), config = path.join(tmp, 'cluster-render.conf');
-        const base = path.resolve(__dirname, 'cluster-render.conf');
+        const base = path.resolve(process.env.IDRIVE_APPS, 'native/cluster-render/cluster-render.conf');
         function app(id, title) {
             const dir = path.join(apps, id); fs.mkdirSync(dir);
             fs.writeFileSync(path.join(dir, 'app.json'), JSON.stringify({

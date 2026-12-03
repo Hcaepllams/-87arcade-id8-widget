@@ -6,10 +6,11 @@ import tempfile
 import zlib
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
+from panorama import master, foreground, feather, quantize
 
-ROOT = Path(__file__).resolve().parents[3]
-ASSETS = ROOT / "apps/club-dashboard/assets"
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / "assets"
 UNITS = {"01": dict(ink="#EEFFF3", green="#57EBA1", amber="#FFAF47", violet="#936AC8",
                     edge="#69777E", armor="#0B0814BA", crimson="#F45A64")}
 P = UNITS["01"]
@@ -138,7 +139,7 @@ def chassis(w):
 def bake(mode,w,h):
     sport = mode == "sport"
     with Image.open(ROOT / "artifacts/mecha-redesign/bg-mecha-01-raw.jpg") as src:
-        base = ImageOps.fit(src.convert("RGBA"), (w,h), Image.Resampling.LANCZOS)
+        base = foreground(master(src), mode, ASSETS/"themes/mecha-backdrop.rgba.z")
     head = 36 if sport else 44
     overlay = Image.new("RGBA",base.size)
     d = ImageDraw.Draw(overlay)
@@ -158,7 +159,7 @@ def bake(mode,w,h):
         d.rectangle((x,head//2-3,x+3,head//2+1),fill="#638774")
     title = "["+mode.upper()+" // TACTICAL]"
     stamp(overlay,title,w-18-sum(mask(ch,13).width+2 for ch in title),(head-13)//2,13,P["amber"])
-    base = Image.alpha_composite(base,overlay)
+    base = feather(quantize(Image.alpha_composite(base,overlay)), mode)
     car = chassis(94 if sport else 142)
     panel = armor((96,96),8,P["edge"])
     stem = ASSETS / "themes" / ("mecha-"+mode+"-bg")
@@ -169,9 +170,9 @@ def bake(mode,w,h):
     compiler = """
         const fs = require('fs');
         const [mode, w, h, raw, plans] = process.argv.slice(1);
-        const {Canvas} = require('./idrive7-apps/kit/runtime/canvas');
-        const {compose} = require('./apps/club-dashboard/mecha-render');
-        const {settings} = require('./simulator/cyber-review');
+        const {Canvas} = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
+        const {compose} = require('./mecha-render');
+        const {settings} = require(require('path').join(process.env.SIMULATOR_DIR, 'cyber-review'));
         const layout = settings('mecha', mode).modes[mode], cv = new Canvas(+w,+h);
         cv.d.set(fs.readFileSync(raw));
         const artwork = JSON.parse(fs.readFileSync(plans, 'utf8'));
@@ -196,5 +197,6 @@ def bake(mode,w,h):
 if __name__ == "__main__":
     (ASSETS/"fonts/mecha-label.json").write_text(json.dumps(
         {"sizes":[atlas(s) for s in (9,11,13,16,20,24)]},separators=(",",":"))+"\n")
-    for args in [("road",1120,660),("sport",760,556)]:
+    for args in [("road",1040,608),("sport",840,528)]:
         bake(*args)
+    subprocess.run(["node", str(Path(__file__).with_name("bake-default-plans.js")), "mecha"], check=True)

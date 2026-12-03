@@ -22,11 +22,11 @@ HERE = Path(__file__).resolve().parent
 UPSTREAM = HERE.parents[1] / 'mgu-store'
 TEMPLATE = UPSTREAM / 'apps/robertn_store/robertn_store@0.9.27'
 APP_ID = 'arcade_settings'
-VERSION = '0.2.2'
+VERSION = '0.2.3'
 TREE = HERE / f'{APP_ID}@{VERSION}'
 SOURCE = HERE / 'src'
-KIT = HERE.parents[1] / 'idrive7-apps/kit'
-DASHBOARD = HERE.parent / 'club-dashboard'
+KIT = Path(os.environ.get('IDRIVE7_APPS') or (HERE.parents[1] / 'idrive7-apps')) / 'kit'
+DASHBOARD = HERE.parent
 ROWS = 16
 
 

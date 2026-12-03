@@ -124,16 +124,18 @@ function uploadFrame(layer, sendPixels) {
     const top = layer.transparentTop || 0, h = canvas.h - top;
     const pixels = Buffer.from(d.buffer, d.byteOffset + top * w * 4, w * h * 4);
     if (!prevPixels) {
-        if (sendPixels(ref, null, pixels)) layer.prevPixels = Buffer.from(pixels);
-        return;
+        if (!sendPixels(ref, null, pixels)) return false;
+        layer.prevPixels = Buffer.from(pixels);
+        return true;
     }
-    if (pixels.equals(prevPixels)) return;
+    if (pixels.equals(prevPixels)) return true;
 
     const rects = dirtyRegions(pixels, prevPixels, w, h);
     const dirtyBytes = rects.reduce((sum, rect) => sum + rect.w * rect.h * 4, 0);
     if (dirtyBytes + rects.length * 8 >= pixels.length) {
-        if (sendPixels(ref, null, pixels)) pixels.copy(prevPixels);
-        return;
+        if (!sendPixels(ref, null, pixels)) return false;
+        pixels.copy(prevPixels);
+        return true;
     }
     const patch = Buffer.allocUnsafe(dirtyBytes);
     let dest = 0;
@@ -145,24 +147,40 @@ function uploadFrame(layer, sendPixels) {
             dest += rowBytes;
         }
     }
-    if (sendPixels(ref, rects, patch)) pixels.copy(prevPixels);
+    if (!sendPixels(ref, rects, patch)) return false;
+    pixels.copy(prevPixels);
+    return true;
+}
+
+function backdropSpec(plugin, config) {
+    if (plugin.backdropSpec) return plugin.backdropSpec(config);
+    const size = plugin.backdropSize && plugin.backdropSize(config);
+    return size && {x: 0, y: 0, w: 2240, h: 896, iw: size.w, ih: size.h};
+}
+
+function sweepDelay(bytes) {
+    return bytes > 512 * 1024 ? Math.max(320, Math.min(950, Math.ceil(bytes / (4000 * 1024) * 1000) + 120)) : 0;
 }
 
 // The clean texture stays resident. A slot transition changes only its covered texels.
 function updateBackdrop(layer, hole, send) {
     const key = JSON.stringify(hole);
-    if (layer.cutout === key) return;
+    if (layer.cutout === key) return true;
     const {canvas, clean} = layer;
     canvas.d.set(clean);
     if (hole) {
-        const x = Math.floor(hole.x / 2), y = Math.floor(hole.y / 2);
-        const right = Math.ceil((hole.x + hole.w) / 2), bottom = Math.ceil((hole.y + hole.h) / 2);
-        for (let row = y; row < bottom; row++)
+        const rect = layer.spec || {x: 0, y: 0, w: 2240, h: 896};
+        const sx = canvas.w / rect.w, sy = canvas.h / rect.h;
+        const x = Math.max(0, Math.floor((hole.x - rect.x) * sx));
+        const y = Math.max(0, Math.floor((hole.y - rect.y) * sy));
+        const right = Math.min(canvas.w, Math.ceil((hole.x + hole.w - rect.x) * sx));
+        const bottom = Math.min(canvas.h, Math.ceil((hole.y + hole.h - rect.y) * sy));
+        for (let row = y; right > x && row < bottom; row++)
             canvas.d.fill(0, (row * canvas.w + x) * 4, (row * canvas.w + right) * 4);
     }
-    let accepted = true;
-    uploadFrame(layer, (ref, rects, bytes) => (accepted = send(ref, rects, bytes)));
-    if (accepted) layer.cutout = key;
+    if (!uploadFrame(layer, send)) return false;
+    layer.cutout = key;
+    return true;
 }
 
 function carplayFeed(target, closeWindow, redraw) {
@@ -249,13 +267,13 @@ function run(directory, target) {
     const definitions = plugin.signals;
     const render = plugin.render;
     const layouts = {
-        road: { x: 560, y: 125, w: 1120, h: 660 },
-        sport: { x: 774, y: 170, w: 760, h: 556 }
+        road: { x: 590, y: 176, w: 1040, h: 608 },
+        sport: { x: 690, y: 198, w: 840, h: 528 }
     };
     const data = plugin.createData(appState(manifest.id)), subscriptions = [], log = { info: console.log, warn: console.error };
     let settings, sleeping = false;
     let introStarted = false, introAt = null, startupSweep = false, lastIgnition = -Infinity;
-    let sweepTimer;
+    let sweepTimer, sweepWake, opening = null, prewarm = null, generation = 0;
     let ignition = createIgnitionDetector();
     const theme = config => config && config.theme || 'stock';
     const probe = plugin.createDiagProbe && plugin.createDiagProbe(data, signals, log);
@@ -263,8 +281,10 @@ function run(directory, target) {
         if (message.type === 'widget-settings') {
             const changed = theme(settings) !== theme(message.config);
             settings = message.config;
+            if (changed && backdrop) dropBackdrop(backdrop.ref);
+            if (changed && plugin.activate) plugin.activate(settings);
             if (!introStarted) startFirstSweep();
-            else if (changed && targetShown && !sleeping) startSweep();
+            else if (changed) prepareSweep();
             if (probe) {
                 probe.setCoexistence(!!(settings && settings.obdCoexistence), settings && settings.obdIntervalMs);
                 clearTimeout(probeWake);
@@ -316,12 +336,14 @@ function run(directory, target) {
         console.log('target', t, state, reason || '');
         if (t !== target) return;
         targetShown = state === 'shown';
+        if (!targetShown && opening) endSweep();
         if (probe) probe.setVisible(state === 'shown');
         if (startFirstSweep()) renderFrame();
         if (feed) updateCarplay();
     });
     cr.on('disconnected', () => {
         targetShown = false;
+        if (opening) endSweep();
         if (probe) probe.setVisible(false);
         if (feed) updateCarplay();
     });
@@ -421,9 +443,48 @@ function run(directory, target) {
         Promise.all(subscriptions.map(s => s.shutdown())).then(() => process.exit(code));
         setTimeout(() => process.exit(code), 1000);
     }
-    function startSweep(now = Date.now()) {
-        if (plugin.supportsSweep && !plugin.supportsSweep(settings)) return endSweep();
-        if (sweepTimer) sweepTimer();
+    function cancelWake() {
+        generation++;
+        clearTimeout(sweepWake);
+        sweepWake = null;
+    }
+    function prepareSweep(startup) {
+        endSweep();
+        if (!targetShown || sleeping || plugin.supportsSweep && !plugin.supportsSweep(settings)) return;
+        startupSweep = !!startup;
+        opening = startup && prewarm && prewarm.mode === mode && prewarm.theme === theme(settings)
+            ? prewarm : {bytes: 0};
+        prewarm = null;
+    }
+    function sendOpening(ref, rects, pixels) {
+        // pixels() can accept a whole image into the client's queue while its socket is blocked.
+        if ((opening || !introStarted) && cr.blocked) return false;
+        if (!budget.send(ref, rects, pixels)) return false;
+        if (!opening && !introStarted && (!prewarm || prewarm.mode !== mode || prewarm.theme !== theme(settings)))
+            prewarm = {bytes: 0, mode, theme: theme(settings)};
+        const first = opening || (!introStarted && prewarm);
+        if (first) {
+            if (sweepWake) cancelWake();
+            first.bytes += pixels.length + 19 + (rects ? rects.length * 8 : 0);
+            first.at = Date.now();
+        }
+        return true;
+    }
+    function openingSent() {
+        if (!opening || sweepWake) return;
+        const token = generation, delay = Math.max(0, (opening.at || 0) + sweepDelay(opening.bytes) - Date.now());
+        function beginSweep() {
+            if (token !== generation) return;
+            if (!targetShown || sleeping || !cr.ready || !mode || Date.now() - modeAt > 6000) return endSweep();
+            startSweep(Date.now(), startupSweep);
+        }
+        if (delay) sweepWake = setTimeout(beginSweep, delay);
+        else beginSweep();
+    }
+    function startSweep(now = Date.now(), startup = false) {
+        endSweep();
+        if (plugin.supportsSweep && !plugin.supportsSweep(settings)) return;
+        startupSweep = startup;
         introAt = now;
         budget.protectThrough(now + SWEEP_MS);
         sweepTimer = sweepClock(now, renderFrame, () => {
@@ -432,6 +493,8 @@ function run(directory, target) {
         });
     }
     function endSweep() {
+        cancelWake();
+        opening = null;
         if (sweepTimer) sweepTimer();
         sweepTimer = null;
         introAt = null;
@@ -441,16 +504,14 @@ function run(directory, target) {
         if (!targetShown || sleeping || introStarted || !cr.ready || !mode || Date.now() - modeAt > 6000 ||
             (managedSettings && !settings)) return false;
         introStarted = true;
-        if (!settings || settings.ignitionSweep !== false) {
-            startupSweep = true;
-            startSweep();
-        }
+        if (!settings || settings.ignitionSweep !== false) prepareSweep(true);
+        prewarm = null;
         return true;
     }
     function checkIgnition() {
         if (!data.engine || sleeping) return false;
         const now = Date.now();
-        if (!ignition(data.engine(), now) || now - lastIgnition < 15000 ||
+        if (!ignition(data.engine(), now) || opening || now - lastIgnition < 15000 ||
             !targetShown || (managedSettings && !settings) || (settings && settings.ignitionSweep === false)) return false;
         lastIgnition = now;
         startSweep(now);
@@ -460,7 +521,7 @@ function run(directory, target) {
         const visible = Boolean(cr.ready && targetShown && introStarted && !sleeping && mode && Date.now() - modeAt <= 6000);
         const r = visible && plugin.carplayViewport(mode, settings);
         const rect = r ? {x: layouts[mode].x + r.x, y: layouts[mode].y + r.y, w: r.w, h: r.h} : null;
-        const introActive = startupSweep && introAt !== null && Date.now() - introAt < SWEEP_MS;
+        const introActive = startupSweep && (!!opening || introAt !== null && Date.now() - introAt < SWEEP_MS);
         return feed.update({visible, mode, introActive, rect});
     }
     function closeCarplay() {
@@ -477,6 +538,7 @@ function run(directory, target) {
     function renderFrame() {
         if (stopping || (managedSettings && !settings)) return;
         startFirstSweep();
+        if (opening) budget.protectThrough(Date.now() + 1000);
         const carplayReady = feed && updateCarplay();
         if (!cr.ready) return;
         if (!mode || Date.now() - modeAt > 6000) {
@@ -487,33 +549,32 @@ function run(directory, target) {
             }
             return;
         }
-        const transparentTop = plugin.frameTop ? plugin.frameTop(settings) : plugin.transparentTop || 0;
-        const size = plugin.backdropSize && plugin.backdropSize(settings);
+        const transparentTop = plugin.frameTop ? plugin.frameTop(settings, mode) : plugin.transparentTop || 0;
+        const size = backdropSpec(plugin, settings);
         const backdropTheme = size ? theme(settings) : null;
         const matches = layer => layer && layer.mode === mode && layer.transparentTop === transparentTop && layer.backdropTheme === backdropTheme;
         if (matches(current) && pending && !matches(pending)) dropPending();
-        let layer = pending || current;
+        let layer = pending || current, backdropReady = true;
         try {
-            if (backdrop && backdrop.theme !== backdropTheme) {
+            if (backdrop && (backdrop.theme !== backdropTheme || JSON.stringify(backdrop.spec) !== JSON.stringify(size))) {
                 cr.drop(backdrop.ref);
                 backdrop = null;
             }
             if (size) {
                 if (!backdrop) {
-                    const canvas = new Canvas(size.w, size.h);
+                    const canvas = new Canvas(size.iw, size.ih);
                     if (!plugin.renderBackdrop(canvas, settings, mode)) return;
-                    const ref = cr.image({target, z: 0, x: 0, y: 0, w: 2240, h: 896,
-                        iw: size.w, ih: size.h, fps: 1, klass: 'content', prewarm: true});
+                    const ref = cr.image(Object.assign({target, z: 0, fps: 1, klass: 'content', prewarm: true}, size));
                     if (!ref) return;
-                    backdrop = {ref, canvas, clean: Buffer.from(canvas.d), theme: backdropTheme, visible: true};
+                    backdrop = {ref, spec: size, canvas, clean: Buffer.from(canvas.d), theme: backdropTheme, visible: true};
                 }
                 if (!backdrop.visible) {
                     cr.set(backdrop.ref, {visible: true});
                     backdrop.visible = true;
                 }
                 const slot = carplayReady && plugin.carplayViewport(mode, settings);
-                updateBackdrop(backdrop, slot ? {x: layouts[mode].x + slot.x, y: layouts[mode].y + slot.y,
-                    w: slot.w, h: slot.h} : null, budget.send);
+                backdropReady = updateBackdrop(backdrop, slot ? {x: layouts[mode].x + slot.x, y: layouts[mode].y + slot.y,
+                    w: slot.w, h: slot.h} : null, sendOpening);
             }
             if (!matches(layer)) {
                 const oldPending = pending;
@@ -538,7 +599,7 @@ function run(directory, target) {
                 frame = Object.assign({}, frame, {intro: Math.min(1, (now - introAt) / SWEEP_MS)});
                 if (frame.intro < 1) budget.protectThrough(now + 1000);
             }
-            if (!introStarted && !sleeping && (!settings || settings.ignitionSweep !== false)) {
+            if (opening || !introStarted && !sleeping && (!settings || settings.ignitionSweep !== false)) {
                 frame = Object.assign({}, frame, {intro: 0});
             }
             if (plugin.hasAmbient && plugin.hasAmbient(settings)) frame = Object.assign({}, frame, {ambientMs: process.uptime() * 1000});
@@ -547,7 +608,9 @@ function run(directory, target) {
                 frame = Object.assign({}, frame, {carplayState: 'ready', keepCarplay: true});
             }
             render(layer.canvas, frame, settings);
-            uploadFrame(layer, budget.send);
+            const foregroundReady = uploadFrame(layer, sendOpening);
+            if (opening && foregroundReady && backdropReady) openingSent();
+            else if (opening && sweepWake) cancelWake();
             skipRoadTick = mode === 'road';
         } catch (e) { console.error(e.stack); stop(1); }
     }
@@ -569,8 +632,8 @@ function run(directory, target) {
     const timer = setInterval(() => {
         if (probe) tickProbe();
         const fired = checkIgnition();
-        if (!fired && introAt !== null) return;
-        if (!fired && mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
+        if (!fired && (introAt !== null || sweepWake)) return;
+        if (!fired && !opening && mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
         renderFrame();
     }, 100);
     process.on('SIGTERM', () => stop(0));
@@ -581,11 +644,13 @@ function run(directory, target) {
 
 function sweepClock(start, draw, done, clock = Date.now) {
     let timer, deadline = start;
-    const end = start + SWEEP_MS;
+    const end = start + SWEEP_MS, frames = Math.round(SWEEP_MS / SWEEP_FRAME_MS);
     function schedule() {
-        // Node 8 repeats relative to callback completion; anchor each frame to the sweep start.
-        const now = clock(), next = start + (Math.floor((now - start) / SWEEP_FRAME_MS) + 1) * SWEEP_FRAME_MS;
-        deadline = Math.min(end, Math.max(deadline + SWEEP_FRAME_MS, next));
+        // Space samples through the end frame; a short final interval can merge two dirty uploads.
+        const now = clock();
+        const last = Math.round((deadline - start) * frames / SWEEP_MS);
+        const next = Math.max(last, Math.floor((now - start) * frames / SWEEP_MS)) + 1;
+        deadline = Math.min(end, start + Math.round(next * SWEEP_MS / frames));
         timer = setTimeout(frame, Math.ceil(deadline - now));
     }
     function frame() {
@@ -597,5 +662,5 @@ function sweepClock(start, draw, done, clock = Date.now) {
     return () => clearTimeout(timer);
 }
 
-module.exports = { updateBackdrop, run, uploadFrame, createUploadBudget, sweepClock, SWEEP_MS, SWEEP_FRAME_MS, UPLOAD_BYTES_PER_SECOND };
+module.exports = { backdropSpec, sweepDelay, updateBackdrop, run, uploadFrame, createUploadBudget, sweepClock, SWEEP_MS, SWEEP_FRAME_MS, UPLOAD_BYTES_PER_SECOND };
 if (require.main === module) run(path.resolve(process.argv[2]), process.argv[3]);

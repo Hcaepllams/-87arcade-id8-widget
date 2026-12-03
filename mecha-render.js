@@ -3,13 +3,13 @@ const fs = require('fs'), path = require('path'), zlib = require('zlib');
 const style = require('./cluster-draw');
 const {catalog, capacity} = require('./settings');
 const {number, label} = require('./mecha-font');
-const {themeFor, unitPalettes} = require('./themes');
+const {applyFactoryPixels, themeFor, unitPalettes} = require('./themes');
 const metrics = new Map(catalog.map(m => [m.key,m]));
-const assets = {}, scenes = {};
+let scenes = {};
 const fmt = (v,n) => Number.isFinite(v) ? v.toFixed(n) : '--';
 
 function sections(mode,layout) {
-    const sport = mode === 'sport', width = sport ? 760 : 1120;
+    const sport = mode === 'sport', width = sport ? 840 : 1040;
     const inset = sport ? 12 : 19, gap = sport ? 7 : 14;
     const weights = layout.columns.map((card,i) => (card.type === 'tyres' ? 1.14 : 1) +
         (i === layout.primary ? .12 : 0));
@@ -17,7 +17,7 @@ function sections(mode,layout) {
     let x = inset;
     return weights.map((n,i) => {
         const w = i === weights.length-1 ? width-inset-x : Math.round(room*n/sum);
-        const r = {x,w,y:sport ? 52 : 69,h:sport ? 488 : 567};
+        const r = {x,w,y:sport ? 74 : 98,h:sport ? 438 : 488};
         x += w+gap;
         return r;
     });
@@ -26,14 +26,6 @@ function windowRect(r) {
     return {x:r.x+4,y:r.y+28,w:Math.floor((r.w-8)/4)*4,h:Math.floor((r.h-32)/4)*4};
 }
 const viewport = (mode,layout,i) => windowRect(sections(mode,layout)[i]);
-
-function background(mode) {
-    if (!assets[mode]) {
-        const stem = './assets/themes/mecha-'+mode+'-bg', meta = require(stem+'.json');
-        assets[mode] = {meta,base:zlib.inflateSync(fs.readFileSync(path.join(__dirname,stem+'.rgba.z')))};
-    }
-    return assets[mode];
-}
 
 // Stretch only the flat middle of the baked plate; all eight bevel edges stay crisp.
 function plate(cv,s,x,y,width,height) {
@@ -202,21 +194,21 @@ function tintLayer(d,{cube,steel}) {
 }
 
 function build(cv,mode,config) {
-    const bg=background(mode), {preset,palette}=bg.meta, layout=config.modes[mode];
+    const stem='./assets/themes/mecha-'+mode+'-bg', meta=require(stem+'.json');
+    const {preset,palette}=meta, layout=config.modes[mode];
     const display=new cv.constructor(cv.w,cv.h), variant=unitPalettes[config.theme];
-    let plans,base;
-    if (preset.key===JSON.stringify([layout.primary,layout.columns])) {
+    let plans,base=zlib.inflateSync(fs.readFileSync(path.join(__dirname,stem+'.rgba.z')));
+    const key = JSON.stringify([layout.primary,layout.columns]);
+    if (key === meta.factory.key) {
+        plans = meta.factory.plans;
+        applyFactoryPixels(base, meta.factory);
+    } else if (preset.key === key) {
         plans=preset.plans;
-        base=bg.base;
     } else {
-        if (!bg.clean) {
-            // Restore the original hangar behind the baked instruments for movable slots.
-            bg.clean=zlib.inflateSync(Buffer.from(preset.underlay,'base64'));
-            for (let i=0;i<bg.clean.length;i++) bg.clean[i]^=bg.base[i];
-        }
-        display.d.set(bg.clean);
-        plans=compose(display,mode,layout,bg.meta);
-        base=display.d.slice();
+        const underlay=zlib.inflateSync(Buffer.from(preset.underlay,'base64'));
+        for (let i=0;i<base.length;i++) display.d[i]=underlay[i]^base[i];
+        plans=compose(display,mode,layout,meta);
+        base.set(display.d);
     }
     const p=Object.assign({stripe:'#2B201C',stripeLight:palette.amber,beam:null,
         pulse:[85,235,154,163,-53,-86],envelope:'#7F6997',core:'#FFF6C8'},palette,variant);
@@ -228,9 +220,9 @@ function build(cv,mode,config) {
         display.fillRect(163,top,131,13,Array.from(display.d.subarray(badge,badge+4)));
         label(display,themeFor(config).en,224,top+13,13,p.ink,'center');
         stripes(display,p,head/2-4,0);
-        base=display.d.slice();
+        base.set(display.d);
         // The preset plans are shared by every unit. Copy before changing live meter colors.
-        if (plans===preset.plans) plans=JSON.parse(JSON.stringify(plans));
+        if (plans===preset.plans || plans===meta.factory.plans) plans=JSON.parse(JSON.stringify(plans));
         for (const plan of plans) for (const meter of plan.bank||plan.pods||[])
             for (const cell of meter.cells)
                 cell.color=cell.color===palette.green?p.green:cell.color===palette.amber?p.amber:p.crimson;
@@ -340,4 +332,8 @@ function render(cv,data,config,draw,mode,skin) {
         }
     });
 }
-module.exports={render,viewport,compose};
+function release() {
+    scenes = {};
+}
+
+module.exports={release,render,viewport,compose,tintLayer};

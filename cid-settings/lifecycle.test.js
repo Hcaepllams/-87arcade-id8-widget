@@ -1,7 +1,7 @@
 'use strict';
 const { obdModes } = require('./src/settings');
 const assert = require('assert'), fs = require('fs'), vm = require('vm'), EventEmitter = require('events');
-const { catalog, defaults, copy, validate, carplayDescription, carplayMoveHint } = require('../club-dashboard/settings');
+const { catalog, defaults, copy, validate, carplayDescription, carplayMoveHint } = require('../settings');
 const { Canvas } = require('./src/canvas');
 const logo = require('./src/logo-asset');
 const { createHash } = require('crypto');
@@ -10,7 +10,7 @@ const { RenderClient } = require('./src/renderd');
 const { Menu, orderedThresholds } = require('./src/menu');
 const { Cockpit, placement, claims, CLAIMS } = require('./src/cockpit');
 
-assert.equal(fs.readFileSync(__dirname + '/src/settings.js', 'utf8'), fs.readFileSync(__dirname + '/../club-dashboard/settings.js', 'utf8'),
+assert.equal(fs.readFileSync(__dirname + '/src/settings.js', 'utf8'), fs.readFileSync(__dirname + '/../settings.js', 'utf8'),
     'Run build.py to refresh the native settings model');
 
 let uploads = 0;

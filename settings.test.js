@@ -1,9 +1,9 @@
 "use strict";
 const assert = require('assert'), fs = require('fs'), os = require('os'), path = require('path'), cp = require('child_process');
 const schema = require('./settings');
-const { createStore, serve } = require('../../framework/widgets/preferences');
-const { request } = require('../club-settings/src/client');
-const { Menu } = require('../club-settings/src/menu');
+const { createStore, serve } = require('./framework/widgets/preferences');
+const { request } = require('./cid-settings/src/client');
+const { Menu } = require('./cid-settings/src/menu');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = path.join(dir,'settings.json'), sock = path.join(dir,'settings.sock');
 (async()=>{
     const initial = schema.defaults(); schema.validate(initial);
@@ -165,7 +165,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
         config.ignitionSweep = false;
         const start=Date.now();const saved=await send(config);const elapsed=Date.now()-start;
         assert.deepStrictEqual(saved,config);assert.equal(updates.length,1);assert.deepStrictEqual(updates[0],saved);
-        const fromProcess=JSON.parse(cp.execFileSync(process.execPath,['-e',"const s=require(process.argv[1]);const p=require(process.argv[2]);console.log(JSON.stringify(p.createStore(process.argv[3],s).get()))",path.resolve(__dirname,'settings.js'),path.resolve(__dirname,'../../framework/widgets/preferences.js'),file],{encoding:'utf8'}));
+        const fromProcess=JSON.parse(cp.execFileSync(process.execPath,['-e',"const s=require(process.argv[1]);const p=require(process.argv[2]);console.log(JSON.stringify(p.createStore(process.argv[3],s).get()))",path.resolve(__dirname,'settings.js'),path.resolve(__dirname,'framework/widgets/preferences.js'),file],{encoding:'utf8'}));
         assert.deepStrictEqual(fromProcess,saved,'a separate process reloads both mode layouts and thresholds');
         const collapsed=schema.copy(saved);schema.resize(collapsed.modes.road,1);await send(collapsed);
         const reopened=createStore(file,schema).get();schema.resize(reopened.modes.road,2);assert.deepStrictEqual(reopened.modes.road.columns,saved.modes.road.columns);await send(saved);

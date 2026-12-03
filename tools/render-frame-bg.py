@@ -5,10 +5,11 @@ import subprocess
 import zlib
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw
+from panorama import master, foreground, feather, quantize
 
-ROOT = Path(__file__).resolve().parents[3]
-ASSETS = ROOT / 'apps/club-dashboard/assets'
+ROOT = Path(__file__).resolve().parents[1]
+ASSETS = ROOT / 'assets'
 UNITS = {
     '78': ('SYS-78', ['#709EFF', '#FBC454', '#F45B70']),
     'zero': ('ZERO-SYS', ['#51EABB', '#BAF4FF', '#75D9EE']),
@@ -105,16 +106,11 @@ def chassis(w,p):
     return img.resize((w,h),Image.Resampling.LANCZOS)
 
 
-def quantize(im):
-    rgb=[i & 252 for i in range(256)]
-    return im.point(rgb*3+list(range(256)))
-
-
 def bake(unit,mode,w,h):
     name,p=UNITS[unit]
     sport=mode=='sport'
     with Image.open(ROOT/f'artifacts/frame-redesign/bg-frame-{unit}-raw.jpg') as src:
-        image=ImageOps.fit(src.convert('RGB'),(w,h),Image.Resampling.LANCZOS)
+        image=master(src).convert('RGB')
     if unit=='uni':
         # Neutral ceramic highlights carry the mask. Saturated seam pixels retain their color.
         neutral=Image.frombytes('L',image.size,bytes(round(255*min(1,max(0,(l-140)/65))*
@@ -122,7 +118,7 @@ def bake(unit,mode,w,h):
         image=Image.composite(image.point(lambda v:round(v*.70)),image,neutral)
     else:
         image=image.point(lambda v:round(v*(.96 if unit=='78' else .98)))
-    image=image.convert('RGBA')
+    image=foreground(image.convert('RGBA'),mode,ASSETS/'themes'/f'frame-{unit}-backdrop.rgba.z')
     head=34 if sport else 42
     d=ImageDraw.Draw(image)
     d.rectangle((0,0,w-1,head-1),fill='#101B26')
@@ -141,13 +137,14 @@ def bake(unit,mode,w,h):
         xx=w//2-100+j*10
         d.line((xx,y,xx,y+(6 if j%4==2 else 2)),fill=p[1] if j%4==2 else p[0])
     d.polygon([(w//2-3,y+10),(w//2+3,y+10),(w//2,y+7)],fill=p[1])
+    feather(image, mode)
     car=chassis(92 if sport else 138,p)
     meta=dict(width=w,height=h,palette=p,chassis=dict(w=car.width,h=car.height,rgba=packed(car.tobytes())))
     # Ask the shipping layout for the exact car datum on the showcase layout.
     compiler="""
 const [mode,theme]=process.argv.slice(1);
-const layout=require('./simulator/cyber-review').settings(theme,mode).modes[mode];
-const {chassisDatum}=require('./apps/club-dashboard/frame-render');
+const layout=require(require('path').join(process.env.SIMULATOR_DIR, 'cyber-review')).settings(theme,mode).modes[mode];
+const {chassisDatum}=require('./frame-render');
 console.log(JSON.stringify(chassisDatum(mode,layout,0)));
 """
     x,y=json.loads(subprocess.check_output(['node','-e',compiler,mode,'frame_'+unit],cwd=ROOT))
@@ -168,5 +165,5 @@ if __name__=='__main__':
     (ASSETS/'fonts/frame-label.json').write_text(json.dumps(
         dict(sizes=[atlas(n) for n in (8,10,12,15,18,22)]),separators=(',',':'))+'\n')
     for unit in UNITS:
-        for mode,w,h in [('road',1120,660),('sport',760,556)]:
+        for mode,w,h in [('road',1040,608),('sport',840,528)]:
             bake(unit,mode,w,h)

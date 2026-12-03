@@ -104,8 +104,8 @@ function setPrimary(layout, primary) {
     delete layout.hiddenPrimary;
 }
 function geometry(mode, layout) {
-    const w = mode === 'sport' ? 760 : 1120, h = mode === 'sport' ? 556 : 660;
-    const left = mode === 'sport' ? 22 : 48, top = mode === 'sport' ? 154 : 152;
+    const w = mode === 'sport' ? 840 : 1040, h = mode === 'sport' ? 528 : 608;
+    const left = mode === 'sport' ? 12 : 14, top = mode === 'sport' ? 72 : 94;
     const gap = mode === 'sport' ? 10 : 14, available = w - 2 * left - gap * (layout.columns.length - 1);
     const weights = layout.columns.map((_, i) => layout.primary === i ? 1.6 : 1);
     const sum = weights.reduce((a, b) => a + b, 0);

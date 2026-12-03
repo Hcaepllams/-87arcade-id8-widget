@@ -53,7 +53,7 @@ signals 沿用当前组件的声明格式。数据对象提供 receive(field, pa
 node framework/widgets/registry.js APPS_ROOT REGISTRY_JSON BASE_RENDERER_CONF GENERATED_RENDERER_CONF
 ```
 
-输出文件的父目录须事先建立。BASE_RENDERER_CONF 使用本目录附带的 cluster-render.conf。生成结果包含原有配置与各组件的菜单配置，供 renderer 的 -c 参数加载。
+输出文件的父目录须事先建立。BASE_RENDERER_CONF 使用本工作区修改后的 cluster-render.conf。生成结果包含原有配置与各组件的菜单配置，供 renderer 的 -c 参数加载。
 
 87 Arcade 保留原有 widget/content/scene。新增组件由注册工具自动分配独立标识，注册记录先落盘，再发布配置。重新注册、增加其他组件或卸载后重装均保留原标识。已经卸载的标识保留在注册记录中，不分配给新组件。管理进程只启动应用目录中实际存在的组件。
 
@@ -93,8 +93,9 @@ Lifecycle 的 Front 实例只读订阅沿用 v2.3 的实车发现。进程首次
 
 ```sh
 node framework/widgets/check.js
-node vehicle-layout.test.js
-node vehicle-data.test.js
+node apps/club-dashboard/vehicle-layout.test.js
+node apps/club-dashboard/vehicle-data.test.js
+node simulator/tests/check.js
 make -C idrive-apps/native/cluster-render build/host/dcsm27_port_test
 idrive-apps/native/cluster-render/build/host/dcsm27_port_test
 ```
@@ -105,7 +106,7 @@ idrive-apps/native/cluster-render/build/host/dcsm27_port_test
 
 ## Renderer 补丁
 
-../../patches/cluster-render-v3.patch 基于上游 88e8554b1d81593d85f8095b4f0c38213223990d，包含原 v2.3 与本次共享选择、配置注册和持久化改动。将补丁应用到该上游版本后构建。已应用补丁的工作区不能重复应用。若保留本仓库根目录应用结构，可将其链接到 apps 根目录的 club-dashboard 项，管理器通过 app.json 读取入口。
+cluster-render.patch 基于上游 88e8554b1d81593d85f8095b4f0c38213223990d，包含原 v2.3 与本次共享选择、配置注册和持久化改动。将补丁应用到该上游版本后构建。工作区 idrive-apps 已含这些改动，不能重复应用。
 
 本次 Linux 专项端口测试及 ID8 二进制构建、137 个 RAMSES 导入检查通过。macOS 的完整 service_test 通过。Linux 的 service_test 仍失败于此前实验记录中也出现过的“and each repeat as the last frame whole again, newest id”视频重复帧用例。该项没有修改，不能宣称 Linux 全套测试通过。
 
@@ -122,4 +123,4 @@ idrive-apps/native/cluster-render/build/host/dcsm27_port_test
 
 widget 的 app.json 可声明 `preferences` 指向其配置模型 JS，导出 `defaults/copy/validate`。manager 用公共 preferences.js 提供本地 socket 和原子磁盘保存；写入成功后通过 `widget-settings` IPC 更新子进程，runtime 将配置作为第三个参数传给 render。未声明的 widget 沿用原行为，组件身份、选择记忆与唤醒恢复链路不变。
 
-87 Arcade 设置 App 的集成、路径和验证边界见 `../../cid-settings/README.md`。偏好设置与驾驶 G 历史分文件保存。配置服务必须与新 runtime 一起部署，不能只安装中控设置 App。
+87 Arcade 设置 App 的集成、路径和验证边界见 `apps/club-settings/README.md`。偏好设置与驾驶 G 历史分文件保存。配置服务必须与新 runtime 一起部署，不能只安装中控设置 App。

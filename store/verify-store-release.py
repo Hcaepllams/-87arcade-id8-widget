@@ -14,21 +14,25 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'release/out'
 STORE = ROOT / 'store/arcade-dashboard'
-RELEASE_URL = 'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3'
+RELEASE_URL = 'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.4'
 NODE = os.environ.get('NODE8', 'node')
 assert subprocess.check_output([NODE, '--version']).strip() == b'v8.16.2'
 PATTERNS = {
     'brand': r'[z]estek|[燃]氪|[v]eloobd|[v]elolink|[s]cx|\b[e]va\b|\b[n]erv\b|\b[m]agi\b|'
-             r'[g]undam|[r]x-78|[w]ing zero|[u]nicorn|\b[n]t-d\b|[a]surada|[c]yber formula|[s]ugo|[k]azami',
-    'key': r'-{5}BEGIN [^\n]*PRIVATE KEY-----|(?:ssh-(?:rsa|ed25519)|ecdsa-sha2-\S+)\s+[A-Za-z0-9+/]{30}',
+             r'[g]undam|[r]x-78|[w]ing[ _-]+zero|[u]nicorn|\b[n]t-d\b|[a]surada|[c]yber[ _-]+formula|'
+             r'[s]ugo|[k]azami|[i]nitial[ _-]+d\b|[w]angan[ _-]+midnight',
+    'key': r'-{4,5} *BEGIN [^\n]*(?:PRIVATE|PUBLIC|SSH2) KEY|[P]uTTY-User-Key-File-|[o]penssh-key-v1|'
+           r'(?:ssh-(?:rsa|ed25519|dss)|(?:sk-)?ecdsa-sha2-\S+|sk-ssh-ed25519\S*)\s+[A-Za-z0-9+/]{20}',
     'VIN': r'(?<![A-Za-z0-9+/])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9+/])',
     'address': r'(?<![.\w])(?:\d{1,3}\.){3}\d{1,3}(?![.\w])',
     'network or local path': r'\bssid\b|[/]Users/|[/]home/[^/\s]+/',
 }
 
 
-def scan(path, data):
+def scan(path, data, *, compressed_pixels=False):
     for name, pattern in PATTERNS.items():
+        if compressed_pixels and name == 'brand':
+            continue
         assert not re.search(pattern.encode(), data, 0 if name == 'VIN' else re.I), (path, name)
 
 
@@ -49,13 +53,13 @@ def main():
         for f in directory.rglob('*'):
             scan(f.name, f.name.encode())
             if f.is_file() and f.suffix != '.tgz':
-                scan(f.name, f.read_bytes())
+                scan(f.name, f.read_bytes(), compressed_pixels=f.name.endswith('.rgba.z'))
     catalog = OUT / 'catalog.json'
     for parser in ['mgu-store/native/mgu-updater/js/catalog.js', 'idrive-apps/release/catalog.js']:
         js("require(process.argv[1]).parse(require('fs').readFileSync(process.argv[2],'utf8'))", ROOT / parser, catalog)
     entries = json.loads(catalog.read_text())['components']
     assert [c['id'] for c in entries] == ['arcade-dashboard', 'arcade_settings']
-    assert [c['version'] for c in entries] == ['0.2.3', '0.2.2']
+    assert [c['version'] for c in entries] == ['0.2.4', '0.2.3']
     assert entries[1]['requires']['arcade-dashboard'] == entries[0]['version']
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -76,9 +80,10 @@ def main():
                 for m in members:
                     path = Path(m.name)
                     assert m.isfile() and not path.is_absolute() and '..' not in path.parts
-                    assert not {'node_modules', 'oap-sdk'} & set(path.parts) and path.suffix != '.node'
+                    assert not {'node_modules', 'oap-sdk', 'artifacts'} & set(path.parts)
+                    assert path.suffix not in ('.node', '.zip')
                     data = tar.extractfile(m).read()
-                    scan(m.name, data)
+                    scan(m.name, data, compressed_pixels=m.name.endswith('.rgba.z'))
                     scan(m.name, m.name.encode())
                     tar.extract(m, dest)
             scripts = list(dest.rglob('*.js'))
@@ -92,6 +97,8 @@ def main():
             assert manifest[key] == source[key]
         assert manifest['version'] == entries[0]['version']
         assert entries[0]['requires'] == source['requires'] == {'mgu-deploy': '0.7.0', 'cluster-render': '0.5.10'}
+        assert entries[0]['releaseNotes'] == source['releaseNotes']
+        assert [(f['path'], f['mode']) for f in manifest['files']] == [(f['path'], f['mode']) for f in source['files']]
         expected = {'component.json'}
         for f in manifest['files']:
             path = tool / 'files' / f['path']
@@ -157,6 +164,18 @@ def main():
         m = json.loads((app / 'mgu-app.json').read_text())
         pkg = json.loads((app / m['tree'] / 'package.json').read_text())
         assert m['id'] == pkg['name'] == entries[1]['id'] and m['version'] == pkg['version'] == entries[1]['version']
+        staged = STORE.parent / 'arcade_settings'
+        settings = ROOT / 'apps/club-settings'
+        component = json.loads((staged / 'component.json').read_text())
+        for key in ('id', 'version', 'kind', 'releaseNotes', 'requires'):
+            assert component[key] == entries[1][key]
+        assert {f['path'] for f in component['files']} == {str(f.relative_to(app)) for f in app.rglob('*') if f.is_file()}
+        for f in component['files']:
+            path = f['path']
+            assert (app / path).stat().st_mode & 0o777 == int(f['mode'], 8)
+            assert sha(app / path) == sha(staged / path) == sha(settings / path)
+        assert sha(app / 'src/settings.js') == sha(packaged / 'settings.js')
+        assert sha(staged / 'src/font-cjk.json') == sha(settings / 'src/font-cjk.json')
         js("""const p=process.argv[1], fs=require('fs'), face=require(p+'/src/font-atlas').sizes[0];
         const modules=require(p+'/mgu-app.json').modules;
         for(const f of modules) for(const c of fs.readFileSync(p+'/'+f,'utf8').match(/[^\\x00-\\x7f\\s]/g)||[])
@@ -171,7 +190,7 @@ def main():
         shutil.copyfile(ROOT / 'apps/club-settings/lifecycle.test.js', app / 'lifecycle.test.js')
         (root / 'club-dashboard').mkdir()
         shutil.copyfile(payload / 'apps/club-dashboard/settings.js', root / 'club-dashboard/settings.js')
-        run('node', app / 'lifecycle.test.js')
+        run(NODE, app / 'lifecycle.test.js')
     print('PASS catalog, payload hashes and modes, unit directives, SDK exclusions and privacy scan')
 
 

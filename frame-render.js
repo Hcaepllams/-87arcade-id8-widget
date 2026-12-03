@@ -4,15 +4,15 @@ const {catalog,capacity}=require('./settings');
 const {motion,sweepLevel,fraction,tintFor,opacity}=require('./cluster-draw');
 const {number,label}=require('./frame-font');
 const metrics=new Map(catalog.map(m=>[m.key,m]));
-const scenes={};
+let scenes={};
 function sections(mode,layout) {
-    const sport=mode==='sport', w=sport?760:1120, inset=sport?10:18, gap=sport?8:16;
+    const sport=mode==='sport', w=sport?840:1040, inset=sport?12:18, gap=sport?8:16;
     const weights=layout.columns.map((c,i)=>1+(c.type==='tyres'?.17:0)+(i===layout.primary?.1:0));
     const sum=weights.reduce((a,b)=>a+b), room=w-2*inset-gap*(weights.length-1);
     let x=inset;
     return weights.map((n,i)=>{
         const width=i===weights.length-1?w-inset-x:Math.round(room*n/sum);
-        const rect={x,w:width,y:sport?58:74,h:sport?470:552};
+        const rect={x,w:width,y:sport?88:114,h:sport?420:470};
         x+=width+gap;
         return rect;
     });
@@ -241,4 +241,8 @@ function render(cv,data,config,draw,mode,skin) {
         }
     }
 }
-module.exports={render,chassisDatum,viewport};
+function release() {
+    scenes = {};
+}
+
+module.exports={release,render,chassisDatum,viewport};
