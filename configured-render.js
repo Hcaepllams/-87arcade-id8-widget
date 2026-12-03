@@ -2,6 +2,11 @@
 const { catalog, geometry, capacity } = require('./settings');
 const style = require('./cluster-draw');
 const { text, textWidth } = require('./font-draw');
+const calibrate = require('./calibrate-render');
+const aero = require('./aerogp-render');
+const frame = require('./frame-render');
+const mecha = require('./mecha-render');
+const cyber = require('./cyber-render');
 const metrics = new Map(catalog.map(m => [m.key, m]));
 const wheels = ['FL', 'FR', 'RL', 'RR'];
 const cache = {};
@@ -68,9 +73,15 @@ function viewport(r) {
 }
 
 function carplayViewport(mode, config) {
+    if (config && config.theme === 'calibrate') return null;
     const layout = config && config.modes[mode];
     const index = layout ? layout.columns.findIndex(card => card.type === 'carplay') : -1;
-    return index < 0 ? null : viewport(geometry(mode, layout)[index]);
+    if (index < 0) return null;
+    const family = style.skinFor(config).id;
+    if (family === 'aerogp') return aero.viewport(mode, layout, index);
+    if (family === 'frame') return frame.viewport(mode, layout, index);
+    if (family === 'mecha') return mecha.viewport(mode, layout, index);
+    return family === 'cyber' ? cyber.viewport(mode, layout, index) : viewport(geometry(mode, layout)[index]);
 }
 
 function carplayCard(layer, r) {
@@ -148,14 +159,20 @@ function staticLayer(cv, mode, config, draw, skin) {
 
 function render(cv, data, config, draw) {
     const mode = data.mode === 'sport' ? 'sport' : 'road';
+    if (config.theme === 'calibrate') return calibrate.render(cv, mode);
     const skin = style.skinFor(config);
+    if (skin.id === 'aerogp') return aero.render(cv, data, config, draw, mode, skin);
+    if (skin.id === 'frame') return frame.render(cv, data, config, draw, mode, skin);
+    if (skin.id === 'mecha') return mecha.render(cv, data, config, draw, mode, skin);
+    if (skin.id === 'cyber') return cyber.render(cv, data, config, draw, mode, skin);
     const signature = JSON.stringify(config) + '/' + cv.w + 'x' + cv.h;
     if (!cache[mode] || cache[mode].signature !== signature) {
         cache[mode] = Object.assign(staticLayer(cv, mode, config, draw, skin), {signature});
     }
     const {pixels, base, cards} = cache[mode];
     const anim = data.intro < 1 && style.motion(data.intro, skin.id);
-    cv.d.set(anim ? base : pixels);
+    const partialRings = anim && anim.rings < 1;
+    cv.d.set(partialRings ? base : pixels);
     const sample = key => !data.valid ? null : key === 'gTotal'
         ? Number.isFinite(data.gLat) && Number.isFinite(data.gLong) ? Math.hypot(data.gLat, data.gLong) : null : data[key];
 
@@ -163,22 +180,19 @@ function render(cv, data, config, draw) {
         const plan = cards[index];
         if (card.type === 'data') {
             for (const {m, barX, baseline, numberRight, numberWidth, size, barY, barWidth, barHeight} of plan.readings) {
-                const min = ['temp', 'pressure'].includes(m.kind) ? Math.max(0, m.min) : m.min;
-                const value = style.sweepValue(sample(m.key), min, m.max, anim);
-                const number = fmt(value, m.decimals), tint = style.tintFor(m.key, value, config, skin, anim);
+                const value = sample(m.key);
+                const number = fmt(value, m.decimals), tint = style.tintFor(m.key, value, config, skin);
                 let font = size;
                 while (textWidth(number, font, num) > numberWidth) font--;
                 text(cv, number, numberRight, baseline, font, tint, num);
-                const scaleMin = anim ? min + (m.min - min) * anim.settle : m.min;
-                const level = style.fraction(anim && Number.isFinite(value) ? Number(number) : value, scaleMin, m.max);
+                const level = style.sweepLevel(style.fraction(value, m.min, m.max), anim);
                 style.bar(cv, barX, barY, barWidth, barHeight, level, tint, mode === 'sport', skin, anim);
             }
         } else if (card.type === 'tyres') {
             wheels.forEach((wheel, i) => {
-                const pressure = style.sweepValue(sample('pressure' + wheel), 0, 3.2, anim);
-                const temperature = style.sweepValue(sample('tyre' + wheel), 0, 95, anim);
-                const p = style.tintFor('pressure' + wheel, pressure, config, skin, anim);
-                const t = style.tintFor('tyre' + wheel, temperature, config, skin, anim);
+                const pressure = sample('pressure' + wheel), temperature = sample('tyre' + wheel);
+                const p = style.tintFor('pressure' + wheel, pressure, config, skin);
+                const t = style.tintFor('tyre' + wheel, temperature, config, skin);
                 style.wheel(cv, plan.body, i, p, t, anim, skin);
                 for (const {m, baseline, font, right, width} of plan.corners[i]) {
                     const isPressure = m.kind === 'pressure';
@@ -189,7 +203,7 @@ function render(cv, data, config, draw) {
                 }
             });
         } else if (card.type === 'g') {
-            if (anim) style.rings(cv, plan.x, plan.y, plan.radius, anim.rings, skin);
+            if (partialRings) style.rings(cv, plan.x, plan.y, plan.radius, anim.rings, skin);
             draw.gMeter(cv, data, plan, anim, skin);
         } else if (card.type === 'carplay' && data.carplayState === 'ready' && (!anim || data.keepCarplay) && !data.introActive) {
             const {x, y, w, h} = plan.viewport;
@@ -202,4 +216,4 @@ function render(cv, data, config, draw) {
     if (!data.valid) text(cv, data.stale ? 'DATA STALE' : 'NO DATA', cv.w - (mode === 'sport' ? 22 : 48), cv.h - 4,
         14, skin.id === 'stock' ? '#ff4d45' : skin.hot, {align: 'right', spacing: 1});
 }
-module.exports = { render, carplayViewport };
+module.exports = { renderBackdrop: (cv, config) => config && config.theme === 'calibrate' ? calibrate.renderBackdrop(cv) : aero.renderBackdrop(cv, config), render, carplayViewport };

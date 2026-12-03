@@ -1,10 +1,17 @@
 "use strict";
 // One schema shared by the native settings app, widget and offline workbench.
 const THEMES = [
-    {id: 'stock', zh: '原厂 M', en: 'Stock M', description: '冰蓝与绯红机械仪表'},
-    {id: 'cyber', zh: '赛博液晶', en: 'Cyber LCD', description: '青色扫描纹与分段液晶'},
-    {id: 'mecha', zh: '机甲战术', en: 'Mecha HUD', description: '琥珀切角与双轨标尺'},
-    {id: 'aerogp', zh: '未来方程式', en: 'Aero GP', description: '青金双翼与推进能量槽'}
+    {id: 'stock', zh: '原厂风格', en: 'Stock', description: '冰蓝与绯红机械仪表'},
+    {id: 'cyber', family: 'cyber', ambient: true, zh: '赛博夜城', en: 'Cyber City', description: '青色扫描纹与分段液晶'},
+    {id: 'cyber_tunnel', family: 'cyber', zh: '赛博隧道', en: 'Cyber Tunnel', description: '静态隧道与分段液晶'},
+    {id: 'mecha', family: 'mecha', ambient: true, zh: '生物机甲 01', en: 'Unit-01', description: '紫钢装甲与翠绿蜂格'},
+    {id: 'mecha_02', family: 'mecha', ambient: true, zh: '生物机甲 02', en: 'Unit-02', description: '绯红装甲与熔金蜂格'},
+    {id: 'mecha_00', family: 'mecha', ambient: true, zh: '生物机甲 00', en: 'Unit-00', description: '钴蓝装甲与冰青蜂格'},
+    {id: 'frame_78', family: 'frame', ambient: true, zh: '机动装甲 78', en: 'SYS-78', description: '三色全景座舱'},
+    {id: 'frame_zero', family: 'frame', ambient: true, zh: '零式羽翼', en: 'ZERO-SYS', description: '星幕与翡翠导轨'},
+    {id: 'frame_uni', family: 'frame', ambient: true, zh: '精神感应', en: 'PSY-01', description: '珍珠白装甲与绯红接缝'},
+    {id: 'aerogp', family: 'aerogp', ambient: true, zh: '未来方程式', en: 'AI-87', description: '三屏仪表与光学感应舱'},
+    {id: 'calibrate', family: 'calibrate', zh: '屏幕标定', en: 'Calibrate', description: '像素坐标、边距与图层对齐标记'}
 ];
 const groups = [
     { id: 'temp', name: '温度' },

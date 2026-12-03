@@ -244,10 +244,13 @@ function checkResponsiveControls(width) {
     assert(component('row0').cells.FrequencyVisible);
     assert.equal(component('row3').cells.PrimaryText, '通用设置');
     await row('通用设置');
-    assert.equal(component('row1').cells.FrequencyText, '原厂 M');
-    await row('仪表皮肤');
-    assert.equal(config.theme, 'cyber');
-    assert.equal(component('row1').cells.FrequencyText, '赛博液晶');
+    assert.equal(component('row1').cells.FrequencyText, '原厂风格');
+    const themes = require('./src/settings').THEMES;
+    for (const theme of themes.slice(1).concat(themes[0])) {
+        await row('仪表皮肤');
+        assert.equal(config.theme, theme.id);
+        assert.equal(component('row1').cells.FrequencyText, theme.zh);
+    }
     await row('点火扫表');
     assert.strictEqual(config.ignitionSweep, false);
     const rhmiRevision = revision;

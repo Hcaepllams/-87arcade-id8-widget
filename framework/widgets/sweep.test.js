@@ -1,32 +1,35 @@
 'use strict';
 const assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm'), EventEmitter = require('events');
-const { createUploadBudget, UPLOAD_BYTES_PER_SECOND, SWEEP_MS } = require('./runtime');
+const { createUploadBudget, UPLOAD_BYTES_PER_SECOND, SWEEP_MS, SWEEP_FRAME_MS } = require('./runtime');
 const { Canvas } = require('../../idrive7-apps/kit/runtime/canvas');
 const { VehicleData, definitions } = require('../../apps/club-dashboard/vehicle-data');
 const { defaults } = require('../../apps/club-dashboard/settings');
 
 async function launch(ignitionSweep) {
-    let now = 100000, renderer, timer;
+    let now = 100000, renderer, timer, sweep;
     const frames = [], fields = {};
     class Renderer extends EventEmitter {
         constructor() { super(); renderer = this; this.ready = true; }
         connect() {}
-        image(options) { assert.strictEqual(options.fps, 10); return 1; }
+        image(options) { assert.strictEqual(options.fps, 30); return 1; }
         pixels() { return true; }
     }
     const app = new EventEmitter();
     app.env = {CLUB_KIT: '/kit'};
+    app.uptime = () => now / 1000;
     app.send = () => {};
     const kit = {watch: async (iface, instance, members) => { Object.assign(fields, members); return {}; }};
     const plugin = {
         signals: definitions,
         createData: () => new VehicleData(() => now),
-        render(canvas, data, config) { frames.push({intro: data.intro, theme: config && config.theme}); }
+        render(canvas, data, config) { frames.push({at: now, intro: data.intro, theme: config && config.theme}); }
     };
     const runtime = vm.runInNewContext('(function(require, module) {' +
         fs.readFileSync(path.join(__dirname, 'runtime.js'), 'utf8') + '\n})', {
         process: app, console: {log() {}, error(e) { throw e; }}, Buffer, Date: {now: () => now},
-        setInterval(fn, ms) { assert.strictEqual(ms, 100); timer = fn; }
+        setInterval(fn, ms) { assert.strictEqual(ms, 100); timer = fn; },
+        setTimeout(fn, ms) { assert(ms <= 40); return sweep = {fn, at: now + ms}; },
+        clearTimeout(id) { if (sweep === id) sweep = null; }
     });
     const module = {exports: {}};
     runtime(name => {
@@ -45,7 +48,18 @@ async function launch(ignitionSweep) {
     const update = () => app.emit('message', {type: 'widget-settings', config: JSON.parse(JSON.stringify(config))});
     const show = state => renderer.emit('target', 'widget', state);
     const mode = () => fields.statusDisplayKombi({statusDisplayInstrumentPackM: 1});
-    const elapsed = ms => { now += ms; mode(); timer(); };
+    const elapsed = ms => {
+        const end = now + ms;
+        while (sweep && sweep.at <= end) {
+            const pending = sweep;
+            sweep = null;
+            now = pending.at;
+            pending.fn();
+        }
+        now = end;
+        mode();
+        timer();
+    };
     mode();
     frames.length = 0;
     show('shown');
@@ -64,12 +78,17 @@ async function launch(ignitionSweep) {
 (async () => {
     const first = await launch(true);
     assert.strictEqual(first.latest().intro, 0);
-    const count = first.frames.length;
-    for (let i = 1; i <= 14; i++) {
-        first.elapsed(100);
-        assert.strictEqual(first.latest().intro, i * 100 / SWEEP_MS);
+    const count = first.frames.length, startedAt = first.latest().at;
+    let last = 0;
+    for (let ms = SWEEP_FRAME_MS; ms < SWEEP_MS; ms += SWEEP_FRAME_MS) {
+        first.elapsed(SWEEP_FRAME_MS);
+        assert.strictEqual(first.latest().intro, ms / SWEEP_MS);
+        last = ms;
     }
-    assert.strictEqual(first.frames.length, count + 14, 'ROAD renders at 10 Hz while sweeping');
+    assert.strictEqual(first.frames.length, count + last / SWEEP_FRAME_MS, 'only the sweep clock draws while active');
+    first.elapsed(SWEEP_MS - last);
+    assert.strictEqual(first.latest().at - startedAt, 1200);
+    assert.strictEqual(first.latest().intro, undefined, 'the final frame hands off to live data');
     first.elapsed(100);
     first.elapsed(100);
     assert.strictEqual(first.latest().intro, undefined, 'the final frame hands off to live data');
@@ -138,5 +157,5 @@ async function launch(ignitionSweep) {
     assert(!budget.send(1, null, Buffer.alloc(1)));
     now = 1000;
     assert(budget.send(1, null, Buffer.alloc(1)));
-    console.log('PASS: 1.4 s startup, 10 Hz ROAD, switch and manual preview, ignition debounce, cooldown and strict byte cap');
+    console.log('PASS: 1.2 s sweep at <= 40 ms, switch and manual preview, ignition debounce, cooldown and strict byte cap');
 })().catch(e => { console.error(e.stack); process.exitCode = 1; });

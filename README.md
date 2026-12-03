@@ -26,7 +26,7 @@ ROAD（1120 × 660，5 fps）和 SPORT（760 × 556，10 fps）可分别设置 1
 
 ## 中控设置
 
-`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.1.4`。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
+`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.2`。仪表组件 `0.2.3` 提供 11 款主题，其中一款用于屏幕标定。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
 
 ## 当前架构
 

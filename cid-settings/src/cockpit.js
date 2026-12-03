@@ -204,15 +204,17 @@ class Cockpit {
         this.region = 'left';
         this.text('仪表皮肤', x, 140, 29);
         this.text(skin.description, x + w, 140, 22, C.sub, 'right');
-        this.segments(THEMES.map(item => ['theme:' + item.id, item.zh, () => {
+        const options = THEMES.map(item => ['theme:' + item.id, item.zh, () => {
             if (item !== skin) return menu.setTheme(item.id);
-        }, item === skin]), x, 155, w, 60);
-        this.surface(x, 233, half, 64, 14, quiet);
-        this.text('点火扫表', x + 23, 273, 24);
-        this.text(ignitionSweep ? '开' : '关', x + half - 108, 273, 21, C.sub, 'right');
-        this.toggle(x + half - 92, 246, ignitionSweep);
-        this.target('ignition-sweep', x, 233, half, 64, () => menu.toggleIgnitionSweep());
-        this.button('preview-sweep', '预览扫表', x + half + 16, 233, half, 64, () => menu.previewSweep());
+        }, item === skin]);
+        this.segments(options.slice(0, 6), x, 148, w, 48);
+        this.segments(options.slice(6), x, 198, w, 48);
+        this.surface(x, 249, half, 64, 14, quiet);
+        this.text('点火扫表', x + 23, 289, 24);
+        this.text(ignitionSweep ? '开' : '关', x + half - 108, 289, 21, C.sub, 'right');
+        this.toggle(x + half - 92, 262, ignitionSweep);
+        this.target('ignition-sweep', x, 249, half, 64, () => menu.toggleIgnitionSweep());
+        this.button('preview-sweep', '预览扫表', x + half + 16, 249, half, 64, () => menu.previewSweep());
 
         this.line(x, 324, w);
         this.text('OBD 采集模式', x, 370, 29);

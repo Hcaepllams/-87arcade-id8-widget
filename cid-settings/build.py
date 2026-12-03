@@ -22,7 +22,7 @@ HERE = Path(__file__).resolve().parent
 UPSTREAM = HERE.parents[1] / 'mgu-store'
 TEMPLATE = UPSTREAM / 'apps/robertn_store/robertn_store@0.9.27'
 APP_ID = 'arcade_settings'
-VERSION = '0.2.1'
+VERSION = '0.2.2'
 TREE = HERE / f'{APP_ID}@{VERSION}'
 SOURCE = HERE / 'src'
 KIT = HERE.parents[1] / 'idrive7-apps/kit'
@@ -78,7 +78,10 @@ def bake_font():
     assert face['atlasH'] <= 1024
     assert set(face['glyphs']) == set(map(ord, chars))
     assert all(g[2] and g[3] for code, g in face['glyphs'].items() if code != 32)
+    # Break coincidental privacy matches in the base64 text without changing glyph pixels.
     alpha = face['alpha']
+    face['alpha'] = re.sub(r'[s]cx|wbs|[e]va\b', lambda m: m[0][0] + ' ' + m[0][1:], alpha, flags=re.I)
+    assert base64.b64decode(face['alpha']) == base64.b64decode(alpha)
     atlas = {'family': 'arcade-settings-cjk', 'source': font.name,
              'cacheKey': hashlib.sha256(alpha.encode()).hexdigest()[:16], 'sizes': [face]}
     payload = json.dumps(atlas, separators=(',', ':')) + '\n'

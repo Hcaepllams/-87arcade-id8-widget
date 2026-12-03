@@ -11,9 +11,9 @@ const { Canvas } = require('../../idrive7-apps/kit/runtime/canvas');
 const { GHistory } = require('./g-history');
 const widget = require('./widget');
 const top = widget.transparentTop;
-const {SWEEP_MS} = require('../../framework/widgets/runtime');
+const {SWEEP_MS, SWEEP_FRAME_MS} = require('../../framework/widgets/runtime');
 let tick, modeChanged, client, probe, exitCode, renders = 0;
-let probeWake, feedSocket, feedWake;
+let probeWake, feedSocket, feedWake, sweepWake, mainTick;
 let now = 10000, probeNow = 0, fixture, renderedSample;
 let paint = () => {};
 let sampleData = data => data;
@@ -110,20 +110,35 @@ const context = {
         return name.startsWith('./') ? require(path.join(__dirname, name)) : require(name);
     },
     Date: {now: () => now}, module: { exports: {} }, __dirname, Buffer, console: { log() {}, error(message) { warnings.push(message); } },
-    process: { env: {}, on(name, fn) { handlers[name] = fn; }, exit(code) { exitCode = code; } },
-    setInterval(fn, ms) { assert.strictEqual(ms, 100); tick = fn; return 1; }, clearInterval() {},
+    process: { env: {}, uptime: () => now / 1000, on(name, fn) { handlers[name] = fn; }, exit(code) { exitCode = code; } },
+    setInterval(fn, ms) {
+        assert.strictEqual(ms, 100);
+        mainTick = fn;
+        tick = () => { mainTick(); advanceSweep(); };
+        return 1;
+    },
+    clearInterval() {},
     setTimeout(fn, ms) {
         if (fn.name === 'connect') return feedWake = {fn, ms};
+        if (fn.name === 'frame') return sweepWake = {fn, at: now + ms};
         if (ms === 1000) return; // Shutdown deadline.
         assert(!probeWake, 'at most one probe wake can be pending');
         return probeWake = { fn, ms };
     },
     clearTimeout(timer) {
         if (!timer || timer === feedWake) return;
+        if (timer === sweepWake) { sweepWake = undefined; return; }
+        if (timer.fn.name === 'frame') return;
         assert.strictEqual(timer, probeWake);
         probeWake = undefined;
     }
 };
+function advanceSweep() {
+    if (!sweepWake || sweepWake.at > now) return;
+    const {fn} = sweepWake;
+    sweepWake = undefined;
+    fn();
+}
 (async () => {
     for (const {key} of catalog) {
         assert(Number.isFinite(sample(update(initial, {demo:false}), 0)[key]), key + ' manual initial value');
@@ -184,7 +199,7 @@ const context = {
         const expectedLayout = mode === 1 ? [560, 125 + top, 1120, 660 - top] : [774, 170 + top, 760, 556 - top];
         assert.deepStrictEqual([layer.opts.x, layer.opts.y, layer.opts.w, layer.opts.h], expectedLayout);
         assert.deepStrictEqual([layer.iw, layer.ih], expectedLayout.slice(2));
-        assert.equal(layer.opts.fps, 10);
+        assert.equal(layer.opts.fps, 30);
         assert(layer.have, 'replacement receives rendered pixels');
         client.layerState(ref, 'shown');
         current = ref;
@@ -356,8 +371,10 @@ const context = {
         if (config) handlers.message({type:'widget-settings', config});
         modeChanged({statusDisplayInstrumentPackM: sport ? 2 : 1});
         const ref = client.uploads[0].ref, layer = client.layers.get(ref);
-        const control = new Canvas(layer.iw, layer.ih + top);
-        const cropped = () => Buffer.from(control.d.subarray(top * control.w * 4));
+        const ambient = name === 'cyber' || name.startsWith('mecha');
+        const frameTop = widget.frameTop(config);
+        const control = new Canvas(layer.iw, layer.ih + frameTop);
+        const cropped = () => Buffer.from(control.d.subarray(frameTop * control.w * 4));
         const buckets = [];
         let lastBytes = 0, introPeak = 0, steadyPeak = 0;
         assert.strictEqual(renderedSample.intro, 0, 'prewarm prepares the opening sweep frame');
@@ -366,27 +383,36 @@ const context = {
         assert.equal(client.uploads.length, 1);
         client.emit('target', 'widget', 'shown');
         assert.strictEqual(renderedSample.intro, 0);
-        for (let ms = 0; ms <= 5000; ms += 100) {
+        const schedule = [];
+        for (let ms = 0; ms <= 5000; ms += 100) schedule.push(ms);
+        for (let ms = SWEEP_FRAME_MS; ms < SWEEP_MS; ms += SWEEP_FRAME_MS) schedule.push(ms);
+        for (const ms of Array.from(new Set(schedule)).sort((a, b) => a - b)) {
             now = start + ms;
-            if (ms) { advanceData(); tick(); }
+            if (ms && ms % 100 === 0) { advanceData(); mainTick(); }
+            advanceSweep();
             if (ms === 400 || ms === 1200) {
                 const before = renders;
                 client.emit('target', 'widget', 'offered');
                 client.emit('target', 'widget', 'shown');
                 assert.equal(renders, before, 'widget navigation never restarts the sweep');
             }
-            if (ms <= SWEEP_MS || (ms - SWEEP_MS) % step === 0) {
-                if (ms <= SWEEP_MS) assert.equal(renderedSample.intro, ms / SWEEP_MS);
+            if (ms < SWEEP_MS && ms % SWEEP_FRAME_MS === 0 || ms >= SWEEP_MS && (ms - SWEEP_MS) % step === 0) {
+                if (ms < SWEEP_MS) assert.equal(renderedSample.intro, ms / SWEEP_MS);
+                else if (ambient) assert.deepStrictEqual(Object.assign({}, renderedSample),
+                    Object.assign({}, snapshot, {ambientMs: now}), 'ambient effects use the monotonic timestamp');
                 else assert.strictEqual(renderedSample, snapshot, 'steady state passes the original snapshot through');
                 // Reconstructing every normal draw also checks the final patch on the live layer.
-                widget.render(control, ms < SWEEP_MS ? Object.assign({}, snapshot, {intro:ms / SWEEP_MS}) : snapshot, config);
+                const expected = Object.assign({}, snapshot);
+                if (ms < SWEEP_MS) expected.intro = ms / SWEEP_MS;
+                if (ambient) expected.ambientMs = now;
+                widget.render(control, expected, config);
                 assert(layer.image.equals(cropped()), mode + ' patch reconstruction at ' + ms);
             }
             // The first window includes the full prewarm upload and the target-shown patch.
-            buckets.push(client.wireBytes - lastBytes);
+            buckets.push({ms, bytes: client.wireBytes - lastBytes});
             lastBytes = client.wireBytes;
-            if (buckets.length > 10) buckets.shift();
-            const bytes = buckets.reduce((a, b) => a + b, 0);
+            while (buckets[0].ms <= ms - 1000) buckets.shift();
+            const bytes = buckets.reduce((a, b) => a + b.bytes, 0);
             if (ms < SWEEP_MS + 1000) introPeak = Math.max(introPeak, bytes);
             else steadyPeak = Math.max(steadyPeak, bytes);
             assert(bytes < 5500 * 1024, mode + ' ' + name + ' at ' + ms + ' ms: ' + bytes / 1024 + ' KiB/s');
@@ -394,6 +420,17 @@ const context = {
         const before = client.wireBytes;
         for (let i = 0; i < 10; i++) tick();
         assert.equal(client.wireBytes, before, 'unchanged data uploads zero bytes');
+        if (ambient) {
+            handlers.message({type:'widget-settings', config: Object.assign({}, config, {theme:'stock'})});
+            const replacement = client.uploads[client.uploads.length - 1];
+            assert.notStrictEqual(replacement.ref, ref, 'changing the crop opens a replacement image');
+            assert.equal(client.layers.get(replacement.ref).ih, control.h - top);
+            assert(client.layers.has(ref), 'the full-height image remains until the replacement is visible');
+            client.layerState(replacement.ref, 'shown');
+            assert(!client.layers.has(ref));
+            handlers.SIGTERM();
+            return;
+        }
         handlers.message({type:'power-state', state:'SLEEP_MODE_ALL_OFF'});
         client.emit('target', 'widget', 'shown');
         assert.strictEqual(renderedSample, snapshot);
@@ -426,6 +463,9 @@ const context = {
     for (const mode of ['road', 'sport']) {
         await verifyReveal(mode, 'default', defaults());
         await verifyReveal(mode, 'legacy', undefined);
+        await verifyReveal(mode, 'cyber', Object.assign(defaults(), {theme:'cyber'}));
+        for (const theme of ['mecha', 'mecha_02', 'mecha_00', 'cyber_tunnel'])
+            await verifyReveal(mode, theme, Object.assign(defaults(), {theme}));
         for (const count of [1, 2]) {
             const config = defaults();
             config.modes[mode].primary = 0;
@@ -537,6 +577,37 @@ const context = {
     assert.equal(alpha(sportLayer, sportWindow), 255);
     assert.strictEqual(feedSocket.layout().visible, false);
     assert.strictEqual(feedSocket.layout().rect, null);
+    now += 2200;
+    const aero=Object.assign(defaults(),{theme:'aerogp'});
+    aero.modes.sport.columns[1]={type:'carplay'};
+    modeChanged({statusDisplayInstrumentPackM:2});
+    client.emit('target','arcade87','shown');
+    handlers.message({type:'widget-settings',config:aero});
+    const entries=Array.from(client.layers.entries());
+    const bg=entries.find(pair=>pair[1].opts.w===2240);
+    const hud=entries.find(pair=>pair[1].opts.z===1);
+    assert.deepStrictEqual([bg[1].iw,bg[1].ih,bg[1].fps || bg[1].opts.fps],[1120,448,1]);
+    client.layerState(hud[0],'shown');
+    const uploadCount=()=>client.uploads.filter(u=>u.ref===bg[0]).length;
+    assert.strictEqual(uploadCount(),1);
+    now+=SWEEP_MS;
+    tick(); tick();
+    assert.strictEqual(uploadCount(),1);
+    const liveSlot=feedSocket.layout();
+    feedSocket.state('ready',liveSlot.revision);
+    const slot=widget.carplayViewport('sport',aero);
+    assert.strictEqual(hud[1].image[4*(slot.y*hud[1].iw+slot.x)+3],0);
+    const texel=4*((liveSlot.rect.y/2)*1120+liveSlot.rect.x/2)+3;
+    assert.strictEqual(bg[1].image[texel],0);
+    feedSocket.state('waiting',liveSlot.revision);
+    assert.strictEqual(bg[1].image[texel],255);
+    assert(hud[1].image[4*(slot.y*hud[1].iw+slot.x)+3]>0);
+    assert.strictEqual(uploadCount(),3);
+    now+=2000;
+    modeChanged({statusDisplayInstrumentPackM:1});
+    assert.strictEqual(uploadCount(),3);
+    handlers.message({type:'widget-settings',config:defaults()});
+    assert(!client.layers.has(bg[0]));
     handlers.SIGTERM();
     console.log('PASS: CarPlay absolute layouts, intro, stale revision, waiting/offline, move, mode switch, visibility, disconnect and reconnect');
     console.log('PASS: expanded ROAD/SPORT geometry and cadence, cold-start layer continuity, reconnect full frames, dirty RGBA, bandwidth, refusal recovery, subscriptions, IPC gate and probe wake');

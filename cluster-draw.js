@@ -1,6 +1,7 @@
 'use strict';
 
-const {color, THEMES} = require('./settings');
+const {themeFor, unitPalettes, frameSkin, aeroSkin} = require('./themes');
+const {color} = require('./settings');
 
 const ice = '#68c1ff', blue = '#1860c4', crimson = '#e5202b';
 const silver = '#c8d3e3', cold = '#56b8ff', warn = '#f0b05c', hot = '#ff423d';
@@ -10,26 +11,26 @@ const tricolor = [ice, blue, crimson];
 const roadFill = ['#dce6f2', '#ffffff'], sportFill = ['#b81822', '#ff3b45'];
 
 const skins = {
+    frame: frameSkin,
     stock: {id: 'stock', label: '#9ea8b8', unit: '#9ea8b8', text: '#ffffff', low: cold,
         warn, hot, cold, missing: '#596373', body: '#3e485a', inner: '#323b4c', outer: '#7a869c', tick: '#aab6ca'},
-    cyber: {id: 'cyber', label: '#4ee8ff', unit: '#ff4da6', text: '#e6fcff', low: '#4ee8ff',
-        warn: '#ffd43b', hot: '#ff2a6d', cold: '#4ee8ff', missing: '#7a91a5', body: '#259cb5',
-        top: '#060913e8', bottom: '#03050cf0', edge: '#00e5ff66', inner: '#00e5ff', outer: '#ff4da6', tick: '#6dedff'},
+    cyber: {id: 'cyber', label: '#8cecff', unit: '#ffa3c9', text: '#d7fbff', low: '#9bebff',
+        warn: '#ffd788', hot: '#ff94b6', cold: '#9bebff', missing: '#a4b8d0'},
     mecha: {id: 'mecha', label: '#ff9429', unit: '#39ff6e', text: '#ffe8cc', low: '#4cc9ff',
         warn: '#ff9500', hot: '#ff1e2d', cold: '#4cc9ff', missing: '#92857c', body: '#bd6524',
         top: '#050506ee', bottom: '#020203f5', edge: '#ff7b004d', inner: '#39ff6e', outer: '#ff443a', tick: '#ff9429'},
-    aerogp: {id: 'aerogp', label: '#7cdfff', unit: '#ffc436', text: '#f2f9ff', low: '#48b8ff',
-        warn: '#ffb800', hot: '#ff2e4c', cold: '#48b8ff', missing: '#788fa3', body: '#249dc6',
-        top: '#040a18ea', bottom: '#020610f4', edge: '#00b8ff66', inner: '#00d4ff', outer: '#ffc436', tick: '#7cdfff'}
+    aerogp: aeroSkin
 };
+for (const id of Object.keys(unitPalettes)) {
+    const p = unitPalettes[id];
+    skins[id] = Object.assign({}, skins.mecha, {text:p.ink, warn:p.amber, hot:p.crimson});
+}
 function skinFor(config) {
-    const theme = config && config.theme;
-    return skins[THEMES.some(item => item.id === theme) ? theme : THEMES[0].id];
+    const theme = themeFor(config);
+    return skins[theme.id] || skins[theme.family];
 }
 
-function tintFor(key, value, config, skin = skins.stock, anim) {
-    if (anim && anim.peak) return skin.hot;
-    if (anim && anim.settle === 0) return skin.text;
+function tintFor(key, value, config, skin = skins.stock) {
     const tint = color(key, value, config);
     return ({'#64bde9': skin.low, '#ff4d45': skin.hot, '#f0b46c': skin.warn,
         '#ffffff': skin.text, '#7890a6': skin.id === 'stock' ? '#7890a6' : skin.missing})[tint] || tint;
@@ -38,26 +39,18 @@ function tintFor(key, value, config, skin = skins.stock, anim) {
 const clamp = t => Math.max(0, Math.min(t, 1));
 
 function motion(t, id = 'stock') {
-    const orbit = clamp((t - 0.05) / 0.39);
-    const charge = id === 'mecha' ? 1 - Math.pow(1 - orbit, 3.8)
-        : id === 'aerogp' ? orbit * orbit * (3 - 2 * orbit) : 1 - Math.pow(1 - orbit, 2.5);
-    const decay = clamp((t - 0.56) / 0.44);
-    const rebound = id === 'stock' ? 0.20 : id === 'aerogp' ? 0.10 : 0.14;
-    const settle = 1 - Math.pow(1 - decay, 2.2) * (1 + rebound * Math.sin(decay * Math.PI * 3));
-    const snap = value => id === 'cyber' ? Math.round(value * 18) / 18 : value;
+    const ease = value => value * value * (3 - 2 * value);
+    const rise = ease(clamp(t / 0.44)), settle = ease(clamp((t - 0.54) / 0.46));
     return {
-        rise: snap(charge), peak: t >= 0.44 && t <= 0.58, settle: snap(settle), rings: charge, orbit,
-        wheels: [0.05, 0.15, 0.25, 0.35].map(start => 0.12 + 0.87 * clamp((t - start) / 0.19)),
+        rise, peak: t >= 0.44 && t < 0.54, settle, rings: rise,
+        orbit: clamp((t - 0.07) / 0.37), orbitRadius: ease(clamp(t / 0.07)),
+        wheels: [0.04, 0.12, 0.20, 0.28].map(start => ease(clamp((t - start) / 0.15))),
         flash: id === 'mecha' && t >= 0.44 && t < 0.52
     };
 }
 
-function sweepValue(value, min, max, anim) {
-    if (!anim) return value;
-    const live = Number.isFinite(value);
-    if (!live && anim.settle >= 0.92) return null;
-    const peak = min + (max - min) * anim.rise;
-    return peak + ((live ? value : min) - peak) * anim.settle;
+function sweepLevel(level, anim) {
+    return anim ? anim.rise * (1 - anim.settle) + (level || 0) * anim.settle : level;
 }
 
 function fraction(value, min, max) {
@@ -85,7 +78,7 @@ function card(cv, r, emblem, skin = skins.stock) {
         });
         return;
     }
-    const radius = skin.id === 'cyber' ? 2 : 9;
+    const radius = 9;
     cv.card(x, y, w, h, radius, [[0, skin.top], [1, skin.bottom]]);
     if (skin.id === 'mecha') {
         // Clear the four chamfers from the rectangular gradient.
@@ -99,14 +92,6 @@ function card(cv, r, emblem, skin = skins.stock) {
         for (let i = -38; i <= 38; i += 9) {
             const mid = x + w / 2 + i;
             cv.quad([[mid, y + 2], [mid + 5, y + 2], [mid + 2, y + 6], [mid - 3, y + 6]], '#ff9429b0');
-        }
-    } else if (skin.id === 'cyber') {
-        cv.strokeRoundRect(x, y, w, h, radius, 1, skin.edge);
-        for (let row = 8; row < h - 5; row += 5) cv.fillRect(x + 5, y + row, w - 10, 1, '#49dfff09');
-        for (const [cx, dx] of [[x + 2, 1], [x + w - 3, -1]]) {
-            for (const [cy, dy] of [[y + 2, 1], [y + h - 3, -1]]) {
-                cv.polyline([[cx + 13 * dx, cy], [cx, cy], [cx, cy + 11 * dy]], 1.5, dx === dy ? skin.inner : skin.unit);
-            }
         }
     } else {
         cv.strokeRoundRect(x, y, w, h, radius, 1, skin.edge);
@@ -127,12 +112,7 @@ function accent(cv, r, sport) {
 }
 
 function track(cv, x, y, w, h, skin = skins.stock) {
-    if (skin.id === 'cyber') {
-        for (let i = 0; i < 18; i++) {
-            const start = Math.round(w * i / 18), end = Math.round(w * (i + 1) / 18);
-            cv.fillRect(x + start, y, end - start - 2, h, '#0e1f2c');
-        }
-    } else if (skin.id === 'mecha') {
+    if (skin.id === 'mecha') {
         cv.fillRect(x, y, w, h, '#241409');
         for (let i = 0; i <= 12; i++) cv.fillRect(x + Math.round((w - 1) * i / 12), y - 2, 1, h + 4, '#69401f');
     } else if (skin.id === 'aerogp') {
@@ -148,15 +128,7 @@ function bar(cv, x, y, w, h, level, tint, sport, skin = skins.stock, anim) {
     if (!Number.isFinite(level)) return;
     const width = Math.round(level * w);
     const high = tint === skin.hot || anim && anim.peak;
-    if (skin.id === 'cyber') {
-        const count = Math.round(level * 18);
-        const ramp = ['#35eeff', '#46cbfb', '#818eff', '#bb65ee', '#ff4da6', '#ff2a6d'];
-        for (let i = 0; i < count; i++) {
-            const start = Math.round(w * i / 18), end = Math.round(w * (i + 1) / 18);
-            cv.fillRect(x + start, y, end - start - 2, h,
-                i === count - 1 ? '#ffffff' : high && i >= 13 ? skin.hot : ramp[Math.floor(i / 3)]);
-        }
-    } else if (skin.id === 'mecha') {
+    if (skin.id === 'mecha') {
         if (!width) return;
         const end = high || level >= 0.85 ? skin.hot : level <= 0.75 && !anim ? skin.unit : '#ff9429';
         cv.rampRect(x, y, width, Math.floor(h / 2), 0, ['#913700', '#ff9429', skin.hot], x, w);
@@ -172,10 +144,10 @@ function bar(cv, x, y, w, h, level, tint, sport, skin = skins.stock, anim) {
         }
         cv.roundRect(x + Math.max(0, width - 4), y - 1, Math.min(width, 4), h + 2, 2, '#fff3cc');
     } else {
-        if (anim) cv.rampRect(x, y, width, h, 2, sport ? sportFill : ['#dce6f2', '#ffffff', '#ffffff', skin.hot], x, w);
-        else if (tint === '#ffffff') cv.rampRect(x, y, width, h, 2, sport ? sportFill : roadFill, x, w);
+        if (!width && anim) return;
+        if (anim || tint === '#ffffff') cv.rampRect(x, y, width, h, 2, sport ? sportFill : roadFill, x, w);
         else cv.roundRect(x, y, width, h, 2, tint);
-        cv.fillRect(x + Math.min(w - 2, Math.max(0, width - 1)), y - 2, 2, h + 4, '#ffffff');
+        cv.fillRect(x + Math.min(w - 2, Math.max(0, width - 1)), y - 2, 2, h + 4, anim && anim.peak ? skin.hot : '#ffffff');
     }
 }
 
@@ -205,11 +177,12 @@ function chassis(cv, x, y, scale, skin = skins.stock) {
 
 function wheel(cv, body, i, pressure, temperature, anim, skin = skins.stock) {
     const normal = skin.id === 'stock' ? silver : skin.id === 'mecha' ? skin.unit : skin.inner;
-    const tint = anim && anim.peak ? skin.hot : [skin.hot, skin.warn, skin.cold].find(c => pressure === c || temperature === c) ||
+    const live = [skin.hot, skin.warn, skin.cold].find(c => pressure === c || temperature === c) ||
         (pressure === skin.text || temperature === skin.text ? normal : skin.missing);
+    const tint = anim && anim.peak ? skin.hot : anim && !anim.settle ? normal : live;
     const s = body.scale, x = body.x + (i % 2 ? 17 : -22) * s, y = body.y + (i < 2 ? -26 : 15) * s;
     cv.roundRect(x, y, 5 * s, 13 * s, skin.id === 'stock' ? 2 * s : s,
-        anim && !anim.peak ? opacity(tint, anim.wheels[i] + (1 - anim.wheels[i]) * anim.settle) : tint);
+        anim && !anim.peak ? opacity(tint, anim.wheels[i] * (1 - anim.settle) + anim.settle) : tint);
 }
 
 function dial(cv, x, y, r, skin = skins.stock) {
@@ -254,4 +227,4 @@ function rings(cv, x, y, r, progress, skin = skins.stock) {
     }
 }
 
-module.exports = {skinFor, tintFor, motion, sweepValue, fraction, opacity, card, accent, track, bar, chassis, wheel, dial, rings, diamond};
+module.exports = {skinFor, tintFor, motion, sweepLevel, fraction, opacity, card, accent, track, bar, chassis, wheel, dial, rings, diamond};

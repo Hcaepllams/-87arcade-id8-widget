@@ -3,7 +3,8 @@
 const path = require('path');
 const { appState } = require('./state');
 
-const SWEEP_MS = 1400;
+const SWEEP_MS = 1200;
+const SWEEP_FRAME_MS = 35;
 const UPLOAD_BYTES_PER_SECOND = 5500 * 1024;
 const MAX_DIRTY = 16; // ClusterRender sends a whole image past this many rectangles.
 
@@ -51,12 +52,19 @@ function bounds(a, b) {
 const TILE = 24;
 
 // Split the tight bounds of changed tiles where a cut saves the most RGBA bytes.
-function dirtyRegions(next, previous, w, h) {
+function dirtyRegions(pixels, prevPixels, w, h) {
+    const next = new Uint32Array(pixels.buffer, pixels.byteOffset, w * h);
+    const previous = new Uint32Array(prevPixels.buffer, prevPixels.byteOffset, w * h);
+    const rowBytes = w * 4, changed = new Uint8Array(h);
+    for (let row = 0, offset = 0; row < h; row++, offset += rowBytes) {
+        changed[row] = pixels.compare(prevPixels, offset, offset + rowBytes, offset, offset + rowBytes) !== 0;
+    }
     const tiles = [];
     for (let y = 0; y < h; y += TILE) for (let x = 0; x < w; x += TILE) {
         const endX = Math.min(w, x + TILE), endY = Math.min(h, y + TILE);
         let left = endX, top = endY, right = x, bottom = y;
         for (let row = y, offset = y * w; row < endY; row++, offset += w) {
+            if (!changed[row]) continue;
             let first = x;
             while (first < endX && next[offset + first] === previous[offset + first]) first++;
             if (first === endX) continue;
@@ -121,9 +129,7 @@ function uploadFrame(layer, sendPixels) {
     }
     if (pixels.equals(prevPixels)) return;
 
-    const next = new Uint32Array(pixels.buffer, pixels.byteOffset, w * h);
-    const previous = new Uint32Array(prevPixels.buffer, prevPixels.byteOffset, w * h);
-    const rects = dirtyRegions(next, previous, w, h);
+    const rects = dirtyRegions(pixels, prevPixels, w, h);
     const dirtyBytes = rects.reduce((sum, rect) => sum + rect.w * rect.h * 4, 0);
     if (dirtyBytes + rects.length * 8 >= pixels.length) {
         if (sendPixels(ref, null, pixels)) pixels.copy(prevPixels);
@@ -140,6 +146,23 @@ function uploadFrame(layer, sendPixels) {
         }
     }
     if (sendPixels(ref, rects, patch)) pixels.copy(prevPixels);
+}
+
+// The clean texture stays resident. A slot transition changes only its covered texels.
+function updateBackdrop(layer, hole, send) {
+    const key = JSON.stringify(hole);
+    if (layer.cutout === key) return;
+    const {canvas, clean} = layer;
+    canvas.d.set(clean);
+    if (hole) {
+        const x = Math.floor(hole.x / 2), y = Math.floor(hole.y / 2);
+        const right = Math.ceil((hole.x + hole.w) / 2), bottom = Math.ceil((hole.y + hole.h) / 2);
+        for (let row = y; row < bottom; row++)
+            canvas.d.fill(0, (row * canvas.w + x) * 4, (row * canvas.w + right) * 4);
+    }
+    let accepted = true;
+    uploadFrame(layer, (ref, rects, bytes) => (accepted = send(ref, rects, bytes)));
+    if (accepted) layer.cutout = key;
 }
 
 function carplayFeed(target, closeWindow, redraw) {
@@ -232,6 +255,7 @@ function run(directory, target) {
     const data = plugin.createData(appState(manifest.id)), subscriptions = [], log = { info: console.log, warn: console.error };
     let settings, sleeping = false;
     let introStarted = false, introAt = null, startupSweep = false, lastIgnition = -Infinity;
+    let sweepTimer;
     let ignition = createIgnitionDetector();
     const theme = config => config && config.theme || 'stock';
     const probe = plugin.createDiagProbe && plugin.createDiagProbe(data, signals, log);
@@ -261,8 +285,7 @@ function run(directory, target) {
         const asleep = /SHUTDOWN|OFF|SLEEP/i.test(message.state);
         if (asleep && !sleeping) {
             introStarted = false;
-            introAt = null;
-            startupSweep = false;
+            endSweep();
             ignition = createIgnitionDetector();
         }
         sleeping = asleep;
@@ -277,8 +300,10 @@ function run(directory, target) {
         process.on('disconnect', () => probe.setPowerState(null));
     }
     const cr = new ClusterRender(manifest.id);
-    const budget = createUploadBudget((ref, rects, pixels) => !cr.blocked && cr.pixels(ref, rects, pixels), Date.now);
+    const budget = createUploadBudget((ref, rects, pixels) =>
+        (!cr.blocked || backdrop && !rects) && cr.pixels(ref, rects, pixels), Date.now);
     let mode = null, modeAt = 0, current = null, pending = null, stopping = false, skipRoadTick = false;
+    let backdrop = null;
     let probeWake = null, targetShown = false;
     const feed = plugin.carplayViewport && manifest.target === 'widget' ? carplayFeed(target, closeCarplay, renderFrame) : null;
     cr.on('error', e => console.error(String(e)));
@@ -305,7 +330,13 @@ function run(directory, target) {
         pending = null;
         cr.drop(ref);
     }
+    function dropBackdrop(ref) {
+        if (!backdrop || backdrop.ref !== ref) return;
+        backdrop = null;
+        cr.drop(ref);
+    }
     cr.on('layer', (ref, state) => {
+        if (state === 'error') dropBackdrop(ref);
         if (!pending || pending.ref !== ref) return;
         if (state === 'error') dropPending();
         if (state !== 'shown') return;
@@ -315,6 +346,7 @@ function run(directory, target) {
         if (old) cr.drop(old.ref);
     });
     cr.on('refused', (op, ref, reason) => {
+        if (op === 'layer') dropBackdrop(ref);
         if (!pending || pending.ref !== ref) return;
         log.warn(op + ' ' + ref + ': ' + reason);
         dropPending();
@@ -377,6 +409,7 @@ function run(directory, target) {
     function stop(code) {
         if (stopping) return;
         stopping = true; clearInterval(timer);
+        endSweep();
         clearTimeout(probeWake); probeWake = null;
         if (probe) probe.stop();
         if (feed) {
@@ -389,8 +422,20 @@ function run(directory, target) {
         setTimeout(() => process.exit(code), 1000);
     }
     function startSweep(now = Date.now()) {
+        if (plugin.supportsSweep && !plugin.supportsSweep(settings)) return endSweep();
+        if (sweepTimer) sweepTimer();
         introAt = now;
         budget.protectThrough(now + SWEEP_MS);
+        sweepTimer = sweepClock(now, renderFrame, () => {
+            endSweep();
+            renderFrame();
+        });
+    }
+    function endSweep() {
+        if (sweepTimer) sweepTimer();
+        sweepTimer = null;
+        introAt = null;
+        startupSweep = false;
     }
     function startFirstSweep() {
         if (!targetShown || sleeping || introStarted || !cr.ready || !mode || Date.now() - modeAt > 6000 ||
@@ -419,6 +464,7 @@ function run(directory, target) {
         return feed.update({visible, mode, introActive, rect});
     }
     function closeCarplay() {
+        if (backdrop) updateBackdrop(backdrop, null, budget.send);
         for (const layer of [current, pending]) {
             if (!layer || !layer.carplay) continue;
             const {frame, config} = layer.carplay;
@@ -434,24 +480,49 @@ function run(directory, target) {
         const carplayReady = feed && updateCarplay();
         if (!cr.ready) return;
         if (!mode || Date.now() - modeAt > 6000) {
-            for (const layer of [current, pending]) {
+            for (const layer of [backdrop, current, pending]) {
                 if (!layer || !layer.visible) continue;
                 layer.visible = false;
                 cr.set(layer.ref, { visible: false });
             }
             return;
         }
-        if (current && current.mode === mode && pending && pending.mode !== mode) dropPending();
+        const transparentTop = plugin.frameTop ? plugin.frameTop(settings) : plugin.transparentTop || 0;
+        const size = plugin.backdropSize && plugin.backdropSize(settings);
+        const backdropTheme = size ? theme(settings) : null;
+        const matches = layer => layer && layer.mode === mode && layer.transparentTop === transparentTop && layer.backdropTheme === backdropTheme;
+        if (matches(current) && pending && !matches(pending)) dropPending();
         let layer = pending || current;
         try {
-            if (!layer || layer.mode !== mode) {
+            if (backdrop && backdrop.theme !== backdropTheme) {
+                cr.drop(backdrop.ref);
+                backdrop = null;
+            }
+            if (size) {
+                if (!backdrop) {
+                    const canvas = new Canvas(size.w, size.h);
+                    if (!plugin.renderBackdrop(canvas, settings, mode)) return;
+                    const ref = cr.image({target, z: 0, x: 0, y: 0, w: 2240, h: 896,
+                        iw: size.w, ih: size.h, fps: 1, klass: 'content', prewarm: true});
+                    if (!ref) return;
+                    backdrop = {ref, canvas, clean: Buffer.from(canvas.d), theme: backdropTheme, visible: true};
+                }
+                if (!backdrop.visible) {
+                    cr.set(backdrop.ref, {visible: true});
+                    backdrop.visible = true;
+                }
+                const slot = carplayReady && plugin.carplayViewport(mode, settings);
+                updateBackdrop(backdrop, slot ? {x: layouts[mode].x + slot.x, y: layouts[mode].y + slot.y,
+                    w: slot.w, h: slot.h} : null, budget.send);
+            }
+            if (!matches(layer)) {
                 const oldPending = pending;
                 const r = layouts[mode];
-                const transparentTop = plugin.transparentTop || 0, height = r.h - transparentTop;
-                const ref = cr.image({target, x: r.x, y: r.y + transparentTop, w: r.w, h: height,
-                    iw: r.w, ih: height, klass: 'content', fps: 10, prewarm: true});
+                const height = r.h - transparentTop;
+                const ref = cr.image({target, z: size ? 1 : 0, x: r.x, y: r.y + transparentTop, w: r.w, h: height,
+                    iw: r.w, ih: height, klass: 'content', fps: 30, prewarm: true});
                 if (!ref) return;
-                layer = pending = {ref, mode, transparentTop, canvas: new Canvas(r.w, r.h), prevPixels: null, visible: true};
+                layer = pending = {ref, mode, backdropTheme, transparentTop, canvas: new Canvas(r.w, r.h), prevPixels: null, visible: true};
                 // image() assigns a local ref before the server accepts the layer.
                 if (oldPending && !current) current = oldPending;
                 else if (oldPending) cr.drop(oldPending.ref);
@@ -463,19 +534,14 @@ function run(directory, target) {
             }
             let frame = data.snapshot(mode);
             if (introAt !== null) {
-                const intro = Math.min(1, (Date.now() - introAt) / SWEEP_MS);
-                frame = Object.assign({}, frame, {intro});
-                if (intro === 1) {
-                    introAt = null;
-                    startupSweep = false;
-                } else {
-                    // Keep enforcing the cap while this frame can still be in the rolling window.
-                    budget.protectThrough(Date.now() + 1000);
-                }
+                const now = Date.now();
+                frame = Object.assign({}, frame, {intro: Math.min(1, (now - introAt) / SWEEP_MS)});
+                if (frame.intro < 1) budget.protectThrough(now + 1000);
             }
             if (!introStarted && !sleeping && (!settings || settings.ignitionSweep !== false)) {
                 frame = Object.assign({}, frame, {intro: 0});
             }
+            if (plugin.hasAmbient && plugin.hasAmbient(settings)) frame = Object.assign({}, frame, {ambientMs: process.uptime() * 1000});
             if (carplayReady) {
                 layer.carplay = {frame, config: settings};
                 frame = Object.assign({}, frame, {carplayState: 'ready', keepCarplay: true});
@@ -503,7 +569,8 @@ function run(directory, target) {
     const timer = setInterval(() => {
         if (probe) tickProbe();
         const fired = checkIgnition();
-        if (!fired && introAt === null && mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
+        if (!fired && introAt !== null) return;
+        if (!fired && mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
         renderFrame();
     }, 100);
     process.on('SIGTERM', () => stop(0));
@@ -511,5 +578,24 @@ function run(directory, target) {
     start().catch(e => { console.error(e.stack); stop(1); });
 
 }
-module.exports = { run, uploadFrame, createUploadBudget, SWEEP_MS, UPLOAD_BYTES_PER_SECOND };
+
+function sweepClock(start, draw, done, clock = Date.now) {
+    let timer, deadline = start;
+    const end = start + SWEEP_MS;
+    function schedule() {
+        // Node 8 repeats relative to callback completion; anchor each frame to the sweep start.
+        const now = clock(), next = start + (Math.floor((now - start) / SWEEP_FRAME_MS) + 1) * SWEEP_FRAME_MS;
+        deadline = Math.min(end, Math.max(deadline + SWEEP_FRAME_MS, next));
+        timer = setTimeout(frame, Math.ceil(deadline - now));
+    }
+    function frame() {
+        if (clock() >= end) return done();
+        schedule();
+        draw();
+    }
+    schedule();
+    return () => clearTimeout(timer);
+}
+
+module.exports = { updateBackdrop, run, uploadFrame, createUploadBudget, sweepClock, SWEEP_MS, SWEEP_FRAME_MS, UPLOAD_BYTES_PER_SECOND };
 if (require.main === module) run(path.resolve(process.argv[2]), process.argv[3]);

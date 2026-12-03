@@ -1,0 +1,76 @@
+{
+  "schema": 2,
+  "components": [
+    {
+      "id": "arcade-dashboard",
+      "kind": "tool",
+      "version": "0.2.3",
+      "mguHmi": [
+        "ID8"
+      ],
+      "requires": {
+        "mgu-deploy": "0.7.0",
+        "cluster-render": "0.5.10"
+      },
+      "uninstallable": true,
+      "title": "87 Arcade Cluster",
+      "description": "Vehicle readings and eleven cluster themes, including a screen calibration target.",
+      "artifact": {
+        "name": "arcade-dashboard@0.2.3.tgz",
+        "size": 9035946,
+        "sha256": "5167c574cbfe694d765c536a5516aa02b86cde1e47edd1fc759e2bf398885fe4",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade-dashboard@0.2.3.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade-dashboard@0.2.3.tgz"
+      },
+      "icon": "87-arcade.png",
+      "iconSize": 7503,
+      "iconSha256": "a5a922d8e71f661f1b149d000d32d3f0995df5fce163825e165841467dc0d1cf",
+      "texts": {
+        "zh-CN": {
+          "title": "87 Arcade 仪表",
+          "description": "显示车辆数据，提供十一款仪表主题，含屏幕标定。"
+        },
+        "zh-Hans": {
+          "title": "87 Arcade 仪表",
+          "description": "显示车辆数据，提供十一款仪表主题，含屏幕标定。"
+        }
+      }
+    },
+    {
+      "id": "arcade_settings",
+      "kind": "app",
+      "version": "0.2.2",
+      "build": "unit",
+      "mguHmi": [
+        "ID8"
+      ],
+      "requires": {
+        "arcade-dashboard": "0.2.3",
+        "cluster-render": "0.4.0"
+      },
+      "uninstallable": true,
+      "title": "87 Arcade Settings",
+      "description": "Choose dashboard layouts, readings and colour thresholds.",
+      "artifact": {
+        "name": "arcade_settings@0.2.2.tgz",
+        "size": 222274,
+        "sha256": "587e7768ebae7baf119119b8ed40a47493013bc25ab101711a6c5c7858ffefb2",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade_settings@0.2.2.src.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3/arcade_settings@0.2.2.src.tgz"
+      },
+      "icon": "87-arcade.png",
+      "iconSize": 7503,
+      "iconSha256": "a5a922d8e71f661f1b149d000d32d3f0995df5fce163825e165841467dc0d1cf",
+      "texts": {
+        "zh-CN": {
+          "title": "87 Arcade 设置",
+          "description": "设置仪表布局、显示数据和颜色阈值。"
+        },
+        "zh-Hans": {
+          "title": "87 Arcade 设置",
+          "description": "设置仪表布局、显示数据和颜色阈值。"
+        }
+      }
+    }
+  ]
+}

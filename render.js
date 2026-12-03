@@ -134,11 +134,10 @@ function powertrain(cv, data, { left, right, top, row, gap = 0, size, unitSize, 
     const barWidth = right - left;
     readings.forEach(([key, label, unit, decimals, min, max], index) => {
         const y = top + index * row + (index < 4 ? 0 : gap);
-        const raw = data.valid ? data[key] : null;
-        const start = Math.max(0, min), v = style.sweepValue(raw, start, max, anim), live = Number.isFinite(v);
+        const v = data.valid ? data[key] : null, live = Number.isFinite(v);
         const thermal = key === 'oil' || key === 'coolant' ? temperatureStyle(key, v) : null;
         const alert = thermal && thermal.label;
-        const color = anim && anim.peak ? stock.hot : live ? (alert ? thermal.color : C.text) : C.missing;
+        const color = live ? (alert ? thermal.color : C.text) : C.missing;
         const labelColor = live ? C.dim : C.missing;
         const baseline = y + valueOffset;
         const labelBaseline = y + labelOffset;
@@ -148,7 +147,7 @@ function powertrain(cv, data, { left, right, top, row, gap = 0, size, unitSize, 
         if (!showBars) return;
         const barY = y + barOffset;
         style.track(cv, left, barY, barWidth, barHeight);
-        const level = style.fraction(live ? Number(fmt(v, decimals)) : v, anim ? start : min, max);
+        const level = style.sweepLevel(style.fraction(v, min, max), anim);
         style.bar(cv, left, barY, barWidth, barHeight, level, color, false, stock, anim);
         if (key === 'boost' && live) {
             cv.fillRect(Math.round(left - min / (max - min) * barWidth), barY - 2, 1, barHeight + 4, C.zero);
@@ -159,15 +158,15 @@ function powertrain(cv, data, { left, right, top, row, gap = 0, size, unitSize, 
 const gx = 386, gy = 298, r = 108;
 const scaleText = ['1g', gx + 40, gy - 72, 15, '#93afc7', {}];
 
-function gDirection(cv, value, x, y, align, size, skin, anim) {
+function gDirection(cv, value, x, y, align, size, skin) {
     const live = Number.isFinite(value);
     const active = live && value > 0.005;
-    const tint = anim && anim.peak ? skin.hot : active ? (skin.id === 'stock' ? '#eef6fd' : skin.text)
+    const tint = active ? (skin.id === 'stock' ? '#eef6fd' : skin.text)
         : skin.id === 'stock' ? '#8491a5' : skin.missing;
     text(cv, live ? fmt(active ? value : 0, 2) + 'g' : '--g', x, y, size, tint, {font: 'num', align});
 }
 
-function gMeter(cv, data, { x: gx = 386, y: gy = 298, radius: r = 108, totalY = 512, totalSize = 48, directionSize = 16, directionGap = 0 } = {},
+function gMeter(cv, data, { x = gx, y = gy, radius = r, totalY = 512, totalSize = 48, directionSize = 16, directionGap = 0 } = {},
     anim, skin = stock) {
     const gLat = data.valid && Number.isFinite(data.gLat) ? data.gLat : NaN;
     const gLong = data.valid && Number.isFinite(data.gLong) ? data.gLong : NaN;
@@ -175,7 +174,7 @@ function gMeter(cv, data, { x: gx = 386, y: gy = 298, radius: r = 108, totalY = 
     const accent = skin.id === 'stock' ? C.red : skin.outer;
     const outline = skin.id === 'stock' ? C.gold : skin.label;
     if (envelope.length > 1) {
-        const points = envelope.map(p => gPosition(p.lat, p.long, gx, gy, r));
+        const points = envelope.map(p => gPosition(p.lat, p.long, x, y, radius));
         if (points.length >= 3) {
             cv.convex(points, skin.id === 'stock' ? '#f0b46c2a' : style.opacity(outline, 0.16));
             points.push(points[0]);
@@ -184,40 +183,39 @@ function gMeter(cv, data, { x: gx = 386, y: gy = 298, radius: r = 108, totalY = 
     }
     const trail = !anim && data.gTrail || [];
     for (let i = 1; i < trail.length; i++) {
-        const previous = gPosition(trail[i - 1].lat, trail[i - 1].long, gx, gy, r);
-        const current = gPosition(trail[i].lat, trail[i].long, gx, gy, r);
+        const previous = gPosition(trail[i - 1].lat, trail[i - 1].long, x, y, radius);
+        const current = gPosition(trail[i].lat, trail[i].long, x, y, radius);
         const alpha = Math.round(24 + 150 * (1 - trail[i].age / 2000)).toString(16).padStart(2, '0');
         cv.line(previous[0], previous[1], current[0], current[1], 3, accent + alpha);
     }
-    const total = style.sweepValue(Math.hypot(gLat, gLong), 0, 1.5, anim);
-    if (Number.isFinite(total)) {
-        let [x, y] = Number.isFinite(gLat) && Number.isFinite(gLong) ? gPosition(gLat, gLong, gx, gy, r) : [gx, gy];
+    const total = Math.hypot(gLat, gLong);
+    if (Number.isFinite(total) || anim && anim.settle < 1) {
+        let [px, py] = Number.isFinite(total) ? gPosition(gLat, gLong, x, y, radius) : [x, y];
         if (anim) {
-            const angle = anim.orbit * Math.PI * 2, distance = r * anim.rise;
-            const fromX = gx + Math.sin(angle) * distance, fromY = gy - Math.cos(angle) * distance;
-            x = fromX + (x - fromX) * anim.settle;
-            y = fromY + (y - fromY) * anim.settle;
+            const angle = anim.orbit * Math.PI * 2, distance = radius * anim.orbitRadius;
+            const fromX = x + Math.sin(angle) * distance, fromY = y - Math.cos(angle) * distance;
+            px = fromX + (px - fromX) * anim.settle;
+            py = fromY + (py - fromY) * anim.settle;
         }
         const puck = anim && anim.peak ? skin.hot : accent;
-        cv.circle(x, y, 15, style.opacity(puck, 0.19));
-        if (skin.id === 'cyber' || skin.id === 'mecha') {
-            style.diamond(cv, x, y, 9, puck);
-            style.diamond(cv, x, y, 3, skin.text);
+        cv.circle(px, py, 15, style.opacity(puck, 0.19));
+        if (skin.id === 'mecha') {
+            style.diamond(cv, px, py, 9, puck);
+            style.diamond(cv, px, py, 3, skin.text);
         } else if (skin.id === 'aerogp') {
-            cv.quad([[x, y - 9], [x + 8, y + 6], [x, y + 2], [x - 8, y + 6]], puck);
-            cv.circle(x, y, 2, skin.text);
+            cv.quad([[px, py - 9], [px + 8, py + 6], [px, py + 2], [px - 8, py + 6]], puck);
+            cv.circle(px, py, 2, skin.text);
         } else {
-            cv.circle(x, y, 7, puck);
-            cv.circle(x, y, 3, skin.text);
+            cv.circle(px, py, 7, puck);
+            cv.circle(px, py, 3, skin.text);
         }
     }
-    const direction = v => style.sweepValue(Number.isFinite(v) ? Math.max(0, v) : v, 0, 1.5, anim);
-    gDirection(cv, direction(-gLong), gx, gy - r - 10 - directionGap, 'center', directionSize, skin, anim);
-    gDirection(cv, direction(gLong), gx, gy + r + 22 + directionGap, 'center', directionSize, skin, anim);
-    gDirection(cv, direction(gLat), gx - r - 5 - directionGap, gy + 6, 'right', directionSize, skin, anim);
-    gDirection(cv, direction(-gLat), gx + r + 5 + directionGap, gy + 6, 'left', directionSize, skin, anim);
-    const tint = anim && anim.peak ? skin.hot : Number.isFinite(total) ? skin.text : C.missing;
-    text(cv, fmt(total, 2) + 'g', gx, totalY, totalSize, tint, {font: 'num', align: 'center'});
+    gDirection(cv, -gLong, x, y - radius - 10 - directionGap, 'center', directionSize, skin);
+    gDirection(cv, gLong, x, y + radius + 22 + directionGap, 'center', directionSize, skin);
+    gDirection(cv, gLat, x - radius - 5 - directionGap, y + 6, 'right', directionSize, skin);
+    gDirection(cv, -gLat, x + radius + 5 + directionGap, y + 6, 'left', directionSize, skin);
+    const tint = Number.isFinite(total) ? skin.text : C.missing;
+    text(cv, fmt(total, 2) + 'g', x, totalY, totalSize, tint, {font: 'num', align: 'center'});
 }
 
 function staticLayer(Canvas, w, h, layout, sport) {
@@ -243,20 +241,20 @@ function staticLayer(Canvas, w, h, layout, sport) {
 
 const staticPixels = {};
 function render(cv, data, settings) {
-    if (settings) return require('./configured-render').render(cv, data, settings, { drawWordmark, gMeter });
+    if (settings) return require('./configured-render').render(cv, data, settings, { drawWordmark, gMeter, gPosition });
     const sport = data.mode === 'sport';
     const mode = sport ? 'sport' : 'road', layout = layouts[mode];
     if (!staticPixels[mode]) staticPixels[mode] = staticLayer(cv.constructor, cv.w, cv.h, layout, sport);
     const scene = staticPixels[mode], anim = data.intro < 1 && style.motion(data.intro);
-    cv.d.set(anim ? scene.base : scene.pixels);
-    if (anim && sport) style.rings(cv, gx, gy, r, anim.rings, stock);
+    const partialRings = anim && anim.rings < 1;
+    cv.d.set(partialRings ? scene.base : scene.pixels);
+    if (partialRings && sport) style.rings(cv, gx, gy, r, anim.rings, stock);
     const value = key => data.valid ? data[key] : null;
     ['FL', 'FR', 'RL', 'RR'].forEach((key, index) => {
         const x = layout.wheelX[index % 2], y = layout.wheelY[index >> 1];
-        const pressure = style.sweepValue(value('pressure' + key), 0, 3.2, anim);
-        const tyre = style.sweepValue(value('tyre' + key), 0, 95, anim);
-        const p = style.tintFor('pressure' + key, pressure, tyreLimits, stock, anim);
-        const t = style.tintFor('tyre' + key, tyre, tyreLimits, stock, anim);
+        const pressure = value('pressure' + key), tyre = value('tyre' + key);
+        const p = style.tintFor('pressure' + key, pressure, tyreLimits, stock);
+        const t = style.tintFor('tyre' + key, tyre, tyreLimits, stock);
         style.wheel(cv, scene.body, index, p, t, anim);
         wheelReading(cv, fmt(pressure, 1), 'bar', x, y, layout.pressureSize, layout.pressureUnit,
             layout.pressureGap, p);
@@ -279,4 +277,5 @@ function createPreviewData() {
     const history = new GHistory();
     return data => history.sample(data.gLat, data.gLong, data.valid);
 }
-module.exports = { TRANSPARENT_TOP, render, temperatureStyle, temperatureIcon, drawWordmark, createPreviewData };
+const backdropSize = config => require('./themes').hasBackdrop(config) ? {w:1120,h:448} : null;
+module.exports = { supportsSweep: config => !config || config.theme !== 'calibrate', hasAmbient: config => !!config && config.theme === 'aerogp', backdropSize, renderBackdrop: require('./configured-render').renderBackdrop, TRANSPARENT_TOP, render, temperatureStyle, temperatureIcon, drawWordmark, createPreviewData };

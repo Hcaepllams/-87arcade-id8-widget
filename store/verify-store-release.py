@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Verify the published bytes offline. Set NODE8 to a Node 8.16.2 executable."""
+import configparser
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / 'release/out'
+STORE = ROOT / 'store/arcade-dashboard'
+RELEASE_URL = 'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.3'
+NODE = os.environ.get('NODE8', 'node')
+assert subprocess.check_output([NODE, '--version']).strip() == b'v8.16.2'
+PATTERNS = {
+    'brand': r'[z]estek|[燃]氪|[v]eloobd|[v]elolink|[s]cx|\b[e]va\b|\b[n]erv\b|\b[m]agi\b|'
+             r'[g]undam|[r]x-78|[w]ing zero|[u]nicorn|\b[n]t-d\b|[a]surada|[c]yber formula|[s]ugo|[k]azami',
+    'key': r'-{5}BEGIN [^\n]*PRIVATE KEY-----|(?:ssh-(?:rsa|ed25519)|ecdsa-sha2-\S+)\s+[A-Za-z0-9+/]{30}',
+    'VIN': r'(?<![A-Za-z0-9+/])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9+/])',
+    'address': r'(?<![.\w])(?:\d{1,3}\.){3}\d{1,3}(?![.\w])',
+    'network or local path': r'\bssid\b|[/]Users/|[/]home/[^/\s]+/',
+}
+
+
+def scan(path, data):
+    for name, pattern in PATTERNS.items():
+        assert not re.search(pattern.encode(), data, 0 if name == 'VIN' else re.I), (path, name)
+
+
+def sha(file):
+    return hashlib.sha256(file.read_bytes()).hexdigest()
+
+
+def run(*args):
+    subprocess.run(args, check=True)
+
+
+def js(source, *args):
+    run(NODE, '-e', source, *args)
+
+
+def main():
+    for directory in (STORE.parent, ROOT / 'release'):
+        for f in directory.rglob('*'):
+            scan(f.name, f.name.encode())
+            if f.is_file() and f.suffix != '.tgz':
+                scan(f.name, f.read_bytes())
+    catalog = OUT / 'catalog.json'
+    for parser in ['mgu-store/native/mgu-updater/js/catalog.js', 'idrive-apps/release/catalog.js']:
+        js("require(process.argv[1]).parse(require('fs').readFileSync(process.argv[2],'utf8'))", ROOT / parser, catalog)
+    entries = json.loads(catalog.read_text())['components']
+    assert [c['id'] for c in entries] == ['arcade-dashboard', 'arcade_settings']
+    assert [c['version'] for c in entries] == ['0.2.3', '0.2.2']
+    assert entries[1]['requires']['arcade-dashboard'] == entries[0]['version']
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for entry in entries:
+            a = entry['artifact']
+            name = a['name']
+            if entry['kind'] == 'app':
+                name = name[:-len('.tgz')] + '.src.tgz'
+            file, icon = OUT / name, OUT / entry['icon']
+            assert a['url'] == a['downloadUrl'] == f'{RELEASE_URL}/{name}'
+            assert (file.stat().st_size, sha(file)) == (a['size'], a['sha256'])
+            assert (icon.stat().st_size, sha(icon)) == (entry['iconSize'], entry['iconSha256'])
+            assert icon.stat().st_size <= 131072 and icon.read_bytes().startswith(b'\x89PNG\r\n\x1a\n')
+            dest = root / entry['id']
+            with tarfile.open(file) as tar:
+                members = tar.getmembers()
+                assert len(set(m.name for m in members)) == len(members)
+                for m in members:
+                    path = Path(m.name)
+                    assert m.isfile() and not path.is_absolute() and '..' not in path.parts
+                    assert not {'node_modules', 'oap-sdk'} & set(path.parts) and path.suffix != '.node'
+                    data = tar.extractfile(m).read()
+                    scan(m.name, data)
+                    scan(m.name, m.name.encode())
+                    tar.extract(m, dest)
+            scripts = list(dest.rglob('*.js'))
+            for script in scripts:
+                run(NODE, '--check', script)
+            print(entry['id'], len(members), 'members;', len(scripts), 'Node 8 syntax checks')
+        tool = root / 'arcade-dashboard'
+        source = json.loads((STORE / 'component.json').read_text())
+        manifest = json.loads((tool / 'component.json').read_text())
+        for key in ('id', 'version', 'kind', 'description', 'title', 'mguHmi', 'units', 'enable', 'recmgr', 'restart'):
+            assert manifest[key] == source[key]
+        assert manifest['version'] == entries[0]['version']
+        assert entries[0]['requires'] == source['requires'] == {'mgu-deploy': '0.7.0', 'cluster-render': '0.5.10'}
+        expected = {'component.json'}
+        for f in manifest['files']:
+            path = tool / 'files' / f['path']
+            assert sha(path) == f['sha256'] == sha(STORE / f['path'])
+            assert path.stat().st_mode & 0o777 == int(f['mode'], 8)
+            if path.suffix == '.sh':
+                run('sh', '-n', path)
+            expected.add('files/' + f['path'])
+        for name in manifest['restart']:
+            unit = tool / 'units' / name
+            assert sha(unit) == sha(STORE / name)
+            cfg = configparser.ConfigParser(interpolation=None)
+            cfg.read(unit)
+            assert cfg['Install']['WantedBy'] == 'multi-user.target'
+            assert cfg['Service']['Restart'] == 'on-failure'
+            assert cfg['Service']['User'] == cfg['Service']['Group'] == 'hmi_5000'
+            command = cfg['Service']['ExecStart']
+            prefix = '/var/opt/arcade-dashboard/current/'
+            assert command.startswith(prefix) and os.access(tool / 'files' / command[len(prefix):], os.X_OK)
+            pre = cfg['Service']['ExecStartPre']
+            assert pre.startswith("-+/bin/sh -c '") and pre.endswith("'")
+            run('sh', '-n', '-c', pre.split("'", 1)[1][:-1])
+            expected.add('units/' + name)
+        assert expected == {str(f.relative_to(tool)) for f in tool.rglob('*') if f.is_file()}
+        payload = tool / 'files'
+        dashboard = ROOT / 'apps/club-dashboard'
+        packaged = payload / 'apps/club-dashboard'
+        for pattern in ('*.js', 'assets/fonts/*.json', 'assets/themes/*.json', 'assets/themes/*.rgba.z'):
+            for src in dashboard.glob(pattern):
+                if not src.name.endswith('.test.js'):
+                    assert sha(src) == sha(packaged / src.relative_to(dashboard)), src.name
+        assert json.loads((packaged / 'app.json').read_text())['version'] == manifest['version']
+        dropin = payload / 'cluster-render.d/arcade87.conf'
+        assert dropin.stat().st_mode & 0o7777 == 0o644
+        targets, scenes, *options = dropin.read_text().splitlines()
+        assert targets == 'id8_targets += arcade87'
+        assert scenes == 'id8_scene_ids_allowed += 0x4d4755000087'
+        preview = 'apps/club-dashboard/assets/preview.png'
+        assert dict(line.split(' = ', 1) for line in options) == {
+            'id8_arcade87_category': '43100301',
+            'id8_arcade87_content': '43204087',
+            'id8_arcade87_scene_id': '0x4d4755000087',
+            'id8_arcade87_size': '2240x896',
+            'id8_arcade87_linger_ms': '3000',
+            'id8_arcade87_description': '87 Arcade',
+            'id8_arcade87_order': '50',
+            'id8_arcade87_preview': '/var/opt/arcade-dashboard/current/' + preview,
+            'id8_arcade87_focus': '0',
+        }
+        assert len(options) == 9 and (payload / preview).is_file()
+        js("""const p=process.argv[1], s=require(p+'/kit/signals'), m=require(p+'/apps/club-dashboard/someip-manifest');
+        require(p+'/kit/canvas'); require(p+'/apps/club-dashboard/widget');
+        for(const i of Object.keys(m.proxies)) s.loadConfig(i);
+        const lc=s.loadConfig('de.bmw.infotainment.lifecycle.lifecycle.Lifecycle');
+        require('assert')(lc.instances.Front && lc.fields.powerStateDetailed.event);""", payload)
+        elf = payload / 'carplay/build/arcade-carplay-feed'
+        assert b'ELF 64-bit LSB' in subprocess.check_output(['file', elf]) and elf.read_bytes()[18:20] == b'\x3e\0'
+        versions = re.findall(rb'\bGLIBC_(\d+(?:\.\d+)+)\b', subprocess.check_output(['objdump', '-p', elf]))
+        highest = max(tuple(map(int, v.split(b'.'))) for v in versions)
+        assert highest <= (2, 15)
+        print('ELF x86-64, max GLIBC', '.'.join(map(str, highest)))
+        app = root / 'arcade_settings'
+        m = json.loads((app / 'mgu-app.json').read_text())
+        pkg = json.loads((app / m['tree'] / 'package.json').read_text())
+        assert m['id'] == pkg['name'] == entries[1]['id'] and m['version'] == pkg['version'] == entries[1]['version']
+        js("""const p=process.argv[1], fs=require('fs'), face=require(p+'/src/font-atlas').sizes[0];
+        const modules=require(p+'/mgu-app.json').modules;
+        for(const f of modules) for(const c of fs.readFileSync(p+'/'+f,'utf8').match(/[^\\x00-\\x7f\\s]/g)||[])
+            require('assert')(face.glyphs[c.codePointAt(0)], c);
+        console.log(Object.keys(face.glyphs).length+' glyphs, 0 missing');""", app)
+        js("""const p=process.argv[1], w=process.argv[2], d=w+'/donor.tgz';
+        require(p+'/tools/test/synthetic_donor').tgz(d,{main:'javascript/entry.js'});
+        const r=require(p+'/tools/oap_link').build(w+'/arcade_settings',w+'/linked.tgz',{donors:[d]});
+        console.log('Offline donor link:',r.moduleCount,'modules');""", ROOT / 'mgu-store', root)
+        # The lifecycle test uses a companion JSON atlas outside the source package.
+        js("require('fs').writeFileSync(process.argv[1]+'/src/font-cjk.json',JSON.stringify(require(process.argv[1]+'/src/font-atlas')))", app)
+        shutil.copyfile(ROOT / 'apps/club-settings/lifecycle.test.js', app / 'lifecycle.test.js')
+        (root / 'club-dashboard').mkdir()
+        shutil.copyfile(payload / 'apps/club-dashboard/settings.js', root / 'club-dashboard/settings.js')
+        run('node', app / 'lifecycle.test.js')
+    print('PASS catalog, payload hashes and modes, unit directives, SDK exclusions and privacy scan')
+
+
+if __name__ == '__main__':
+    main()

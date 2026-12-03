@@ -261,8 +261,8 @@ for (const mode of ['road', 'sport']) {
     const capsules = display.ops.filter(op => op[0] === 'panel' && op[3] < 6);
     assert.deepStrictEqual(capsules.map(op => op[6]), ['#c8d3e3', '#56b8ff', '#f0b05c', '#ff423d']);
     render(display.cv, Object.assign({}, data, {intro:0.24}), config);
-    const glow = display.ops.filter(op => op[0] === 'panel' && op[3] < 6).slice(-4).map(op => parseInt(op[6].slice(7), 16));
-    assert(glow[0] > glow[1] && glow[1] > glow[2] && glow[2] === glow[3], 'front axle lights before rear');
+    const glow = display.ops.filter(op => op[0] === 'panel' && op[3] < 6).slice(-4).map(op => parseInt(op[6].slice(7) || 'ff', 16));
+    assert(glow[0] > glow[1] && glow[1] > glow[2] && glow[2] > glow[3], 'front axle lights before rear');
 }
 for (const mode of ['road', 'sport']) {
     const config = defaults(), display = trace(mode);
@@ -272,17 +272,18 @@ for (const mode of ['road', 'sport']) {
     const data = Object.assign({}, initial, {mode, valid:true, boost:0.55});
     render(display.cv, data, config);
     const track = display.ops.find(op => op[0] === 'panel' && op[6] === '#151922');
-    const tick = () => display.ops.filter(op => op[0] === 'fill' && op[3] === 2 && op[4] === 9 && op[5] === '#ffffff').pop();
-    for (const [time, expected] of [[0, '0.00'], [0.48, '3.00'], [0.99, '0.55']]) {
+    const readings = display.liveText.filter(([, , , , , opts]) => opts.font === 'num');
+    const tick = () => display.ops.filter(op => op[0] === 'fill' && op[3] === 2 && op[4] === 9).pop();
+    for (const time of [0, 0.24, 0.48, 0.99]) {
         display.ops.length = 0;
         display.liveText.length = 0;
         render(display.cv, Object.assign({}, data, {intro:time}), config);
-        assert(display.liveText.some(([s]) => s === expected), 'boost digits follow the sweep');
-        if (time < 0.5) assert.equal(tick()[1], time === 0 ? track[1] : track[1] + track[3] - 2);
-        if (time === 0.48) assert(display.liveText.filter(([s]) => s === '1.50g').length === 5);
+        assert.deepStrictEqual(display.liveText.filter(([, , , , , opts]) => opts.font === 'num'), readings);
+        if (time === 0) assert(!tick(), 'the opening track has no moving tip');
+        if (time === 0.48) assert.equal(tick()[1], track[1] + track[3] - 2, 'the bar reaches full scale');
         const arcs = display.ops.filter(op => op[0] === 'arc' && ['#323b4c', '#7a869c'].includes(op[7]));
-        assert.equal(arcs.length, time === 0 ? 0 : 2);
-        assert(arcs.every(op => op[5] === 0 && op[6] === 360));
+        assert.equal(arcs.length, time === 0.24 ? 2 : 0);
+        assert(arcs.every(op => op[5] === 0 && op[6] > 0 && op[6] < 360));
     }
     for (const count of [1, 3]) {
         layout.columns = Array.from({length:count}, () => tyreCard());
@@ -334,25 +335,102 @@ console.log('PASS: ROAD and SPORT sweep phases advance and converge byte-for-byt
 for (const {id} of require('./settings').THEMES) {
     const config = defaults(), mode = 'road', display = trace(mode);
     config.theme = id;
+    if (id === 'calibrate') {
+        render(display.cv, {mode}, config);
+        const steady = Buffer.from(display.cv.d);
+        render(display.cv, {mode, intro: .5, ambientMs: 1000}, config);
+        assert(steady.equals(Buffer.from(display.cv.d)));
+        continue;
+    }
     config.modes.road.columns = [tyreCard(), {type:'g'}, dataCard(['oil', 'rpm', 'boost', 'speed', 'gearbox'])];
     const missing = {mode, valid: false};
-    for (const [intro, values] of [
-        [0, ['0.0', '0', '0.00', '0.00g']],
-        [0.48, ['3.2', '95', '1.50g', '150', '7500', '3.00', '300']],
-        [0.99, ['--', '--g']]
-    ]) {
+    for (const intro of [0, .24, .48, .75, .99]) {
         display.liveText.length = 0;
         render(display.cv, Object.assign({intro}, missing), config);
         const readings = display.liveText.map(([s]) => s);
-        values.forEach(value => assert(readings.includes(value), id + ' displays ' + value + ' at ' + intro));
-        if (intro === 0.48) {
-            assert.equal(readings.filter(s => s === '3.2').length, 4);
-            assert.equal(readings.filter(s => s === '95').length, 4);
-            assert.equal(readings.filter(s => s === '1.50g').length, 5);
+        assert.equal(readings.filter(s => s === '--g').length, 5);
+        assert.equal(readings.filter(s => s === '--').length, 13);
+    }
+}
+console.log('PASS: all registered themes keep missing metric, G and tyre readings fixed throughout the sweep');
+
+for (const mode of ['road', 'sport']) {
+    const config = defaults(), layout = config.modes[mode], sport = mode === 'sport';
+    config.theme = 'cyber';
+    const {cv, liveText} = trace(mode);
+    const {width, height} = require('./assets/themes/cyber-' + mode + '-bg.json');
+    const background = require('zlib').inflateSync(require('fs').readFileSync(
+        require('path').join(__dirname, 'assets/themes/cyber-' + mode + '-bg.rgba.z')));
+    assert.deepStrictEqual([width, height, background.length], [cv.w, cv.h, cv.w * cv.h * 4]);
+    const data = sample(Object.assign({}, initial, {mode, demo: false}), 0);
+    const metrics = ['oil', 'boost', 'oilPressure'];
+    if (sport) metrics.push('coolant', 'gearbox', 'iat', 'fuelRail');
+    layout.columns = [tyreCard(), {type:'g'}, dataCard(metrics)];
+    layout.primary = 1;
+    render(cv, data, config);
+    // Measure the bright cyan chassis outline between the pods, excluding the wheels and reticles.
+    const cx = sport ? 127 : 179, cy = sport ? 303 : 360;
+    let left = cv.w, right = 0, top = cv.h, bottom = 0;
+    for (let y = cy - (sport ? 110 : 156); y <= cy + (sport ? 110 : 156); y++) {
+        for (let x = cx - (sport ? 48 : 69); x <= cx + (sport ? 48 : 69); x++) {
+            const i = (y * cv.w + x) * 4;
+            if (Math.abs(cv.d[i] - 108) > 32 || Math.abs(cv.d[i + 1] - 227) > 32 ||
+                Math.abs(cv.d[i + 2] - 243) > 32) continue;
+            left = Math.min(left, x); right = Math.max(right, x);
+            top = Math.min(top, y); bottom = Math.max(bottom, y);
+        }
+    }
+    const bodyW = right - left + 1, bodyH = bottom - top + 1;
+    assert(bodyW >= (sport ? 86 : 126) && bodyW <= (sport ? 94 : 138));
+    assert(bodyH >= (sport ? 195 : 280) && bodyH <= (sport ? 215 : 305));
+    assert(bodyH / bodyW > 2.20 && bodyH / bodyW < 2.30);
+    const steady = cv.d.slice(), readings = liveText.slice();
+    const header = pixels => Buffer.from(pixels.subarray(0, (sport ? 40 : 48) * cv.w * 4));
+    assert(!readings.some(([s]) => s === '2850') && readings.some(([s]) => s === '0.26g'));
+    for (const intro of [0, .24, .48, .75, .99]) {
+        liveText.length = 0;
+        render(cv, Object.assign({intro}, data), config);
+        assert.deepStrictEqual(liveText, readings, 'Cyber VFD readings follow live data only');
+        assert(header(cv.d).equals(header(steady)), 'the whole header stays static');
+        if (intro === .48) {
+            // Count lit runs through every blade, independent of column layout and bar pitch.
+            const bars = new Set();
+            for (let y = 0; y < cv.h; y++) {
+                let lit = false, runs = 0;
+                for (let x = Math.floor(cv.w * .68); x < cv.w; x++) {
+                    const off = (y * cv.w + x) * 4;
+                    const bright = Math.max(cv.d[off], cv.d[off + 1], cv.d[off + 2]) > 200;
+                    if (bright && !lit) runs++;
+                    lit = bright;
+                }
+                if (runs === 16) bars.add(y);
+            }
+            assert.strictEqual(Array.from(bars).filter(y => !bars.has(y - 1)).length, metrics.length);
+        }
+    }
+    render(cv, Object.assign({}, data, {rpm: 3050}), config);
+    assert(Buffer.from(cv.d).equals(Buffer.from(steady)), 'RPM alone does not alter the cockpit');
+    const cutX = 1538, cutY = 726;
+    if (sport) for (let y = 0; y < cv.h; y++) for (let x = 0; x < cv.w; x++) {
+        if (cv.d[(y * cv.w + x) * 4 + 3]) assert(x + 774 < cutX && y + 170 < cutY);
+    }
+    for (const columns of [
+        [{type:'carplay'}],
+        [tyreCard(), {type:'carplay'}],
+        [{type:'g'}, {type:'carplay'}, dataCard(['oil'])],
+        [dataCard(catalog.slice(0, 14).map(m => m.key))]
+    ]) {
+        layout.columns = columns;
+        const view = carplayViewport(mode, config);
+        render(cv, Object.assign({}, data, {intro: .48, keepCarplay: true, carplayState:'ready'}), config);
+        if (!view) continue;
+        assert(view.w % 4 === 0 && view.h % 4 === 0);
+        for (let y = view.y; y < view.y + view.h; y++) {
+            assert(!cv.d.subarray((y * cv.w + view.x) * 4, (y * cv.w + view.x + view.w) * 4).some(Boolean));
         }
     }
 }
-console.log('PASS: all four themes animate missing metric, G and tyre data through a complete redline');
+console.log('PASS: Cyber static header, steady digits, full peak telemetry bars, compact placement and transparent CarPlay across one to three columns');
 
 if (process.argv.includes('--review')) {
     const fs = require('fs'), path = require('path');
