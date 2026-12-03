@@ -7,13 +7,20 @@ const {THEMES, defaults, geometry} = require('./settings');
 // Inspect the actual module roots in this process, without adding diagnostics to the vehicle.
 const roots = {
     'render': '[staticPixels, titlePixels]', 'configured-render': '[cache, backdrop]',
+    'font-draw': "['touge-label','bayshore-label'].map(k=>(families[k]||[]).map(f=>alpha.get(f)))",
+    'touge-render': '[module.exports.sceneCache()]', 'bayshore-render': '[module.exports.sceneCache()]',
     'mecha-render': '[scenes]', 'cyber-render': '[glass, scenes]',
     'aerogp-render': '[scenes]', 'frame-render': '[scenes]', 'calibrate-render': '[overlays]'
 };
 const load = Module._extensions['.js'], inspect = {}, sections = {};
 Module._extensions['.js'] = (mod, file) => {
     const name = path.basename(file, '.js');
-    if (path.dirname(file) !== __dirname || !roots[name]) return load(mod, file);
+    if (path.dirname(file) !== __dirname) return load(mod,file);
+    if (name === 'jdm-render') {
+        return mod._compile(fs.readFileSync(file,'utf8').replace('return {render,compose,viewport:',
+            'return {sceneCache:()=>scenes,render,compose,viewport:'),file);
+    }
+    if (!roots[name]) return load(mod,file);
     const hasSections = ['cyber-render', 'mecha-render', 'frame-render'].indexOf(name) >= 0;
     mod._compile(fs.readFileSync(file, 'utf8') + '\nmodule.exports.inspect = () => ' + roots[name] + ';' +
         (hasSections ? 'module.exports.sections = sections;' : ''), file);
@@ -55,13 +62,20 @@ for (const theme of THEMES) {
             cards = ['left','center','right','bay'].map(k => regions[k].rect);
             topInset = edge = 5; // The baked glass extends five pixels outside its content.
         } else {
-            cards = theme.family ? sections[theme.family + '-render'](mode, layout) : geometry(mode, layout);
+            const section = sections[theme.family + '-render'];
+            cards = section ? section(mode, layout) : geometry(mode, layout);
             if (theme.family === 'frame') topInset = sport ? 16 : 20; // Column title plate.
         }
         for (const r of cards) {
             assert(r.y - topInset + placement.y >= 270 && r.y + r.h <= placement.h, theme.id + ' ' + mode);
             assert(r.x - edge >= margin && r.x + r.w + edge <= placement.w - margin, theme.id + ' ' + mode);
         }
+    }
+    if (theme.id==='touge' || theme.id==='bayshore') for (const mode of ['road','sport']) {
+        const layout=config.modes[mode];
+        layout.columns[0].saved={};
+        draw(mode);
+        delete layout.columns[0].saved;
     }
     draw('road');
     draw('sport');
@@ -111,4 +125,18 @@ for (const theme of ['mecha','mecha_02','mecha_00','aerogp']) for (const mode of
     assert(expected.equals(Buffer.from(canvas[mode].d)), theme + ' ' + mode + ' factory pixels');
     delete layout.columns[0].saved;
 }
-console.log('PASS: eleven themes release their RGBA roots, warm ROAD/SPORT reuse, and factory/compose pixels match');
+for (const theme of ['touge','bayshore']) for (const mode of ['road','sport']) {
+    config.theme=theme;
+    const layout=config.modes[mode];
+    draw(mode);
+    const factory=inspect[theme+'-render']()[0][mode];
+    const meta=require('./assets/themes/'+theme+'-'+mode+'-bg.json');
+    assert.strictEqual(factory.plan,meta.factory.plans);
+    const expected=Buffer.from(canvas[mode].d);
+    layout.columns[0].saved={};
+    draw(mode);
+    assert.notStrictEqual(inspect[theme+'-render']()[0][mode].plan,meta.factory.plans);
+    assert(expected.equals(Buffer.from(canvas[mode].d)),theme+' '+mode+' factory pixels');
+    delete layout.columns[0].saved;
+}
+console.log('PASS: thirteen themes release their RGBA roots, warm ROAD/SPORT reuse, and factory/compose pixels match');

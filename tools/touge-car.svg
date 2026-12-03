@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="400" height="892" viewBox="0 0 100 223">
+  <defs>
+    <linearGradient id="white">
+      <stop stop-color="#8d9a9d"/><stop offset=".10" stop-color="#d6dedc"/>
+      <stop offset=".28" stop-color="#fffff7"/><stop offset=".73" stop-color="#e9ece6"/>
+      <stop offset=".92" stop-color="#c4cecc"/><stop offset="1" stop-color="#879698"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".8" y2="1">
+      <stop stop-color="#738687"/><stop offset=".27" stop-color="#42575b"/>
+      <stop offset=".48" stop-color="#293a40"/><stop offset="1" stop-color="#121c22"/>
+    </linearGradient>
+    <g id="flank">
+      <path d="M 5 41 Q 2 41 2 45 V 63 Q 2 66 5 66 Z M 5 157 Q 2 157 2 160 V 179 Q 2 182 5 182 Z" fill="#20272c" stroke="#565e61" stroke-width=".8"/>
+      <!-- Closed lamp door and outer fender crease. -->
+      <path d="M 10 16 L 27 14 L 28 30 L 10 32 Z" fill="#e8ebe4" stroke="#424e51" stroke-width="1.6"/>
+      <path d="M 12 18 L 25 16 M 9 36 L 8 62" fill="none" stroke="#fffef5" stroke-width="1.4"/>
+      <path d="M 28 33 L 25 62 L 16 66" fill="none" stroke="#a9b4b3"/>
+      <!-- One long door, a fixed quarter light and a low black rub strip. -->
+      <path d="M 9 70 L 19 101 L 19 147 L 12 177 L 8 159 Z" fill="#151e22"/>
+      <path d="M 11 82 L 17.5 103 L 17.5 133 L 11 135 Z M 11 139 L 17.5 137 L 17.5 148 L 12 166 Z" fill="url(#glass)"/>
+      <path d="M 5.5 82 L 7 91 V 154 L 5 161 Z" fill="#262e31"/>
+      <path d="M 8 140 L 10.5 139.5" stroke="#303638" stroke-width="2"/>
+      <path d="M 11 78 L 8 75 L 3 76 L 2 80 L 8 81 L 12 84 Z" fill="#252e32" stroke="#93a0a0" stroke-width=".8"/>
+      <path d="M 8 205 L 40 206 V 212 L 8 211 Z" fill="#381c21"/>
+      <path d="M 9 206 L 16 206.2 V 210 L 9 209.8 Z" fill="#f7a447"/>
+      <path d="M 18 206.4 L 39 207 V 210.9 L 18 210.3 Z" fill="#de4143"/>
+    </g>
+  </defs>
+  <path d="M 15 3 Q 50 0 85 3 L 93 8 L 96 29 L 97 61 L 95 72 L 95 152 L 97 164 L 97 192 L 94 214 L 88 220 Q 50 223 12 220 L 6 214 L 3 192 L 3 164 L 5 152 L 5 72 L 3 61 L 4 29 L 7 8 Z" fill="#242b2e" stroke="#718086" stroke-width="1"/>
+  <path d="M 10 12 Q 50 7 90 12 L 95 33 L 95 64 L 92 79 L 93 154 L 95 165 L 94 197 L 91 205 Q 50 210 9 205 L 6 197 L 5 165 L 7 154 L 8 79 L 5 64 L 5 33 Z" fill="url(#white)"/>
+  <path d="M 12 7 Q 50 3 88 7 M 10 216 Q 50 219 90 216" fill="none" stroke="#576065" stroke-width="1.2"/>
+  <path d="M 13 68 Q 50 59 87 68 L 80 99 Q 50 94 20 99 Z" fill="url(#glass)" stroke="#212a2e" stroke-width="2.5"/>
+  <path d="M 18 69 Q 45 63 68 66 L 49 69 L 17 75 Z" fill="#94a4a0" opacity=".36"/>
+  <path d="M 17 68 L 43 65 M 47 65 L 72 66" stroke="#252e30" stroke-width="1.1"/>
+  <path d="M 20 100 Q 50 95 80 100 V 145 Q 50 141 20 145 Z" fill="url(#white)" stroke="#adb7b5" stroke-width="1"/>
+  <path d="M 23 102 V 141 M 77 102 V 141" stroke="#fffff6" stroke-width="1.2"/>
+  <path d="M 20 148 Q 50 144 80 148 L 86 191 Q 50 195 14 191 Z" fill="url(#glass)" stroke="#20282a" stroke-width="3"/>
+  <g fill="none" stroke="#82908b" stroke-width=".7" opacity=".65">
+    <path d="M 21 154 Q 50 152 79 154 M 20 161 Q 50 159 80 161 M 19 168 Q 50 167 81 168 M 18 175 Q 50 175 82 175 M 17 182 Q 50 183 83 182 M 16 189 Q 50 191 84 189"/>
+  </g>
+  <path d="M 49 191 L 69 177" stroke="#111a20" stroke-width="1.4"/>
+  <path d="M 9 198 Q 50 201 91 198 L 90 201 Q 50 205 10 201 Z" fill="#4b5558"/>
+  <use xlink:href="#flank"/><use xlink:href="#flank" transform="translate(100 0) scale(-1 1)"/>
+</svg>

@@ -13,7 +13,6 @@ import sys
 import tarfile
 import tempfile
 import uuid
-import zlib
 
 from fontTools.ttLib import TTFont
 from PIL import Image, ImageChops, ImageOps
@@ -22,12 +21,15 @@ HERE = Path(__file__).resolve().parent
 UPSTREAM = HERE.parents[1] / 'mgu-store'
 TEMPLATE = UPSTREAM / 'apps/robertn_store/robertn_store@0.9.27'
 APP_ID = 'arcade_settings'
-VERSION = '0.2.3'
+VERSION = '0.2.4'
 TREE = HERE / f'{APP_ID}@{VERSION}'
 SOURCE = HERE / 'src'
-KIT = Path(os.environ.get('IDRIVE7_APPS') or (HERE.parents[1] / 'idrive7-apps')) / 'kit'
-DASHBOARD = HERE.parent
+KIT = HERE.parents[1] / 'idrive7-apps/kit'
+DASHBOARD = HERE.parent / 'club-dashboard'
 ROWS = 16
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(DASHBOARD / 'tools'))
+from skin_terms import wrap_base64, packed_pixels
 
 
 def write_json(path, value):
@@ -59,7 +61,6 @@ def vendor_kit():
 
 
 def bake_font():
-    sys.dont_write_bytecode = True
     spec = importlib.util.spec_from_file_location('bake_fonts', KIT / 'tools/bake_fonts.py')
     baker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(baker)
@@ -80,7 +81,7 @@ def bake_font():
     assert all(g[2] and g[3] for code, g in face['glyphs'].items() if code != 32)
     # Break coincidental privacy matches in the base64 text without changing glyph pixels.
     alpha = face['alpha']
-    face['alpha'] = re.sub(r'[s]cx|wbs|[e]va\b', lambda m: m[0][0] + ' ' + m[0][1:], alpha, flags=re.I)
+    face['alpha'] = re.sub(r'wbs', lambda m: m[0][0] + ' ' + m[0][1:], wrap_base64(alpha), flags=re.I)
     assert base64.b64decode(face['alpha']) == base64.b64decode(alpha)
     atlas = {'family': 'arcade-settings-cjk', 'source': font.name,
              'cacheKey': hashlib.sha256(alpha.encode()).hexdigest()[:16], 'sizes': [face]}
@@ -111,7 +112,7 @@ def bake_wordmark():
     r, g, b, alpha = [c.resize((212, 89), Image.Resampling.LANCZOS) for c in (r, g, b, alpha)]
     channels = [ImageChops.darker(c, alpha) for c in (r, g, b)]
     image = Image.merge('RGBA', (*channels, alpha))
-    data = base64.b64encode(zlib.compress(image.tobytes(), 9)).decode('ascii')
+    data = packed_pixels(image.tobytes())
     (SOURCE / 'logo-asset.js').write_text(
         "'use strict';\nconst zlib = require('zlib');\n"
         f"module.exports = {{ id: 87, w: 212, h: 89, data: zlib.inflateSync(Buffer.from('{data}', 'base64')) }};\n")

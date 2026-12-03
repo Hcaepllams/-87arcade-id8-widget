@@ -12,8 +12,8 @@ STORE = ROOT / "store/arcade-dashboard"
 OUT = ROOT / "release/out"
 DASH = ROOT / "apps/club-dashboard"
 SETTINGS = ROOT / "apps/club-settings"
-TOOL_VERSION = "0.2.4"
-SETTINGS_VERSION = "0.2.3"
+TOOL_VERSION = "0.2.5"
+SETTINGS_VERSION = "0.2.4"
 BASE = f"https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}"
 
 
@@ -67,8 +67,8 @@ def tool():
     include("cluster-render.d/arcade87.conf", mode="0644")
     meta = dict(id="arcade-dashboard", kind="tool", version=TOOL_VERSION, mguHmi=["ID8"],
                 requires={"mgu-deploy": "0.7.0", "cluster-render": "0.5.10"}, uninstallable=True,
-                title="87 Arcade Cluster", description="Vehicle readings and eleven cluster themes, including a screen calibration target.",
-                releaseNotes="修复实车像素坐标和 M SPORT 宽画幅，所有皮肤使用无缝背景。切肤后短暂保留首帧，避免扫表卡顿，并释放上一皮肤的 RGBA 缓存。")
+                title="87 Arcade Cluster", description="Vehicle readings and thirteen cluster themes, including a screen calibration target.",
+                releaseNotes="新增峠道夜战（黑白翻灯掀背车与水杯 G 仪）和午夜环线（午夜蓝快背 GT 与红针三联表）两套主题，共 13 套皮肤。")
     names = ["arcade-dashboard", "arcade-carplay-feed"]
     units = [name + ".service" for name in names]
     write_json(STORE / "component.json", dict(meta, files=files, units=[dict(name=u) for u in units],
@@ -92,7 +92,7 @@ def settings():
     meta = dict(id="arcade_settings", kind="app", version=SETTINGS_VERSION, build="unit", mguHmi=["ID8"],
                 requires={"arcade-dashboard": TOOL_VERSION, "cluster-render": "0.4.0"}, uninstallable=True,
                 title="87 Arcade Settings", description="Choose dashboard layouts, readings and colour thresholds.",
-                releaseNotes="同步仪表设置，应用修正后的实车像素坐标和 M SPORT 宽画幅布局。")
+                releaseNotes="新增峠道夜战和午夜环线主题选项，并补全对应中文字库。")
     write_json(dest / "component.json", dict(meta, files=files))
     return meta
 
@@ -103,7 +103,7 @@ def main():
     icon = OUT / "87-arcade.png"
     shutil.copyfile(SETTINGS / f"arcade_settings@{SETTINGS_VERSION}/rhmiData/variantGroups/Common/images/arcade.png", icon)
     assert icon.stat().st_size <= 128 * 1024
-    localized = [("87 Arcade 仪表", "显示车辆数据，提供十一款仪表主题，含屏幕标定。"),
+    localized = [("87 Arcade 仪表", "显示车辆数据，提供十三款仪表主题，含屏幕标定。"),
                  ("87 Arcade 设置", "设置仪表布局、显示数据和颜色阈值。")]
     for entry, (title, description) in zip(entries, localized):
         tag = entry["id"] + "@" + entry["version"]

@@ -11,6 +11,8 @@ const tricolor = [ice, blue, crimson];
 const roadFill = ['#dce6f2', '#ffffff'], sportFill = ['#b81822', '#ff3b45'];
 
 const skins = {
+    touge: {id:'touge', text:'#ffffff', low:'#9dcff0', warn:'#ffb800', hot:'#ff2436', missing:'#a4b0be'},
+    bayshore: {id:'bayshore', text:'#f4f8ff', low:'#78abff', warn:'#ff7080', hot:'#ff1e3c', missing:'#8fa3bc'},
     frame: frameSkin,
     stock: {id: 'stock', label: '#9ea8b8', unit: '#9ea8b8', text: '#ffffff', low: cold,
         warn, hot, cold, missing: '#596373', body: '#3e485a', inner: '#323b4c', outer: '#7a869c', tick: '#aab6ca'},

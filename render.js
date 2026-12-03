@@ -308,4 +308,4 @@ function backdropSize(config) {
     const spec = backdropSpec(config);
     return spec && {w:spec.iw, h:spec.ih};
 }
-module.exports = { supportsSweep: config => !config || config.theme !== 'calibrate', hasAmbient: config => !!config && config.theme === 'aerogp', activate, backdropSpec, backdropSize, renderBackdrop, frameTop, render, temperatureStyle, temperatureIcon, drawWordmark, createPreviewData };
+module.exports = { supportsSweep: config => !config || config.theme !== 'calibrate', hasAmbient: config => !!themeFor(config).ambient, activate, backdropSpec, backdropSize, renderBackdrop, frameTop, render, temperatureStyle, temperatureIcon, drawWordmark, createPreviewData };

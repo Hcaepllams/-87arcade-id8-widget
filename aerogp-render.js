@@ -174,7 +174,7 @@ function switches(cv,bay,mode,hot,ms) {
         const active=[mode==='road',mode==='sport',hot][i];
         const color=['#73DCFF',mint,amber][i], dim=i===2?'#955457':'#557072';
         cv.roundRect(x,y,w,h,3,active?['#285579','#1B5E43','#9C4237'][i]:'#273236');
-        cv.roundRect(x+2,y+2,w-4,h-5,2,active?['#123749','#103F2E','#582723'][i]:'#131C1F');
+        cv.roundRect(x+2,y+2,w-4,h-5,2,active?['#123749','#103F2E','#582723'][i]:'#131c1f');
         cv.fillRect(x+5,y+4,3,h-10,active?color:dim);
         label(cv,s,x+w/2+1,y+h*.70,Math.min(13,h*.57),active?color:dim,'center',w-30);
         if(i===2) cv.circle(x+w-8,y+h/2,2,opacity(hot?amber:mint,ms===null?.64:.58+.40*Math.cos(ms/380)));

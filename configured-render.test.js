@@ -348,7 +348,7 @@ for (const {id} of require('./settings').THEMES) {
         display.liveText.length = 0;
         render(display.cv, Object.assign({intro}, missing), config);
         const readings = display.liveText.map(([s]) => s);
-        assert.equal(readings.filter(s => s === '--g').length, 5);
+        assert.equal(readings.filter(s => s === (id === 'touge' ? '--G' : '--g')).length, 5);
         assert.equal(readings.filter(s => s === '--').length, 13);
     }
 }

@@ -415,8 +415,10 @@ function checkResponsiveControls(width) {
     await tap('tab:general');
     await knob(0, 0, 7);
     assert.equal(app.cockpit.focus, 'theme:stock');
-    await tap('theme:aerogp');
-    assert.equal(config.theme, 'aerogp');
+    for (const id of ['aerogp', 'touge', 'bayshore']) {
+        await tap('theme:' + id);
+        assert.equal(config.theme, id);
+    }
     const ignitionBefore = config.ignitionSweep;
     await tap('ignition-sweep');
     assert.strictEqual(config.ignitionSweep, !ignitionBefore);

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="400" height="892" viewBox="0 0 100 223">
+  <defs>
+    <linearGradient id="paint">
+      <stop stop-color="#0a1c3c"/><stop offset=".07" stop-color="#204f9b"/>
+      <stop offset=".13" stop-color="#447bc7"/><stop offset=".24" stop-color="#183e85"/>
+      <stop offset=".53" stop-color="#0f2f78"/><stop offset=".83" stop-color="#235bb9"/>
+      <stop offset=".93" stop-color="#326bc3"/><stop offset="1" stop-color="#0b244f"/>
+    </linearGradient>
+    <linearGradient id="ridge">
+      <stop stop-color="#122f68"/><stop offset=".34" stop-color="#286be8"/>
+      <stop offset=".46" stop-color="#367af1"/><stop offset=".58" stop-color="#205bc4"/><stop offset="1" stop-color="#112d67"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".55" y2="1">
+      <stop stop-color="#6785a0"/><stop offset=".33" stop-color="#304e68"/>
+      <stop offset=".37" stop-color="#253e58"/><stop offset="1" stop-color="#0a172b"/>
+    </linearGradient>
+    <radialGradient id="lens" cx=".40" cy=".35">
+      <stop stop-color="#fffce1"/><stop offset=".49" stop-color="#c4d5dc"/>
+      <stop offset=".8" stop-color="#8a9bad"/><stop offset="1" stop-color="#374454"/>
+    </radialGradient>
+    <g id="flank">
+      <path d="M 5 41 Q 2 41 2 45 V 63 Q 2 66 5 66 Z M 5 157 Q 2 157 2 160 V 179 Q 2 182 5 182 Z" fill="#20272c" stroke="#565e61" stroke-width=".8"/>
+      <!-- Recessed headlamp bucket at the top of the raised fender. -->
+      <path d="M 8 35 Q 5 20 12 11 Q 18 4 23 11 Q 29 23 21 39 Q 16 47 12 52 Z" fill="#102442" stroke="#5c88bd" stroke-width="1"/>
+      <ellipse cx="16.4" cy="18.9" rx="6.7" ry="7.5" fill="url(#lens)" stroke="#a0b2bc" stroke-width="1.2"/>
+      <path d="M 12.7 16 Q 15 12 19 14" fill="none" stroke="#fcf5da" stroke-width="1.4"/>
+      <path d="M 10 38 Q 5 54 8 67 Q 13 79 12 93 M 24 40 Q 21 55 22 76" fill="none" stroke="#749dd2" stroke-width="1"/>
+      <path d="M 26 67 L 23 89 L 28 87 Z" fill="#091d43"/>
+      <path d="M 26 68 L 24 87" stroke="#5382c4" stroke-width=".9"/>
+      <!-- Side glass tapers out over the rear wheel shoulder. -->
+      <path d="M 14 104 Q 23 115 25 127 L 24 151 Q 20 165 16 170 Q 10 141 14 104 Z" fill="#10223a" stroke="#94a8bd" stroke-width="1"/>
+      <path d="M 15 111 Q 22 122 23 129 L 22 143 L 14 148 Z M 14 151 L 22 147 L 17 164 Z" fill="url(#glass)"/>
+      <path d="M 8 171 Q 5 184 12 198 M 11 144 L 14 143" fill="none" stroke="#84a5cd" stroke-width="1.4"/>
+      <path d="M 12 109 L 8 104 Q 4 103 3 107 Q 4 111 11 112 Z" fill="#8b9fb6" stroke="#233f61" stroke-width="1"/>
+      <path d="M 6 198 L 38 201 L 38 207 L 8 205 Z" fill="#301824" stroke="#7b8497" stroke-width=".8"/>
+      <path d="M 7 201 L 20 202 M 24 203 L 37 204" stroke="#d72b48" stroke-width="2.7"/>
+    </g>
+  </defs>
+  <g fill="#172032" stroke="#a7b4c3" stroke-width="1.3">
+    <path d="M 66 211 H 71 V 220 Q 68 222 66 220 Z M 74 211 H 79 V 220 Q 76 222 74 220 Z"/>
+  </g>
+  <path d="M 50 2 Q 68 2 78 6 Q 88 4 92 14 C 96 25 98 40 96 60 C 94 77 89 85 90 110 L 91 141 C 91 151 97 158 97 176 Q 98 198 91 211 Q 83 219 50 219 Q 17 219 9 211 Q 2 198 3 176 C 3 158 9 151 9 141 L 10 110 C 11 85 6 77 4 60 C 2 40 4 25 8 14 Q 12 4 22 6 Q 32 2 50 2 Z" fill="url(#paint)" stroke="#7892ae" stroke-width="1.1"/>
+  <path d="M 25 12 Q 50 6 75 12 Q 80 48 84 97 Q 50 89 16 97 Q 20 48 25 12 Z" fill="url(#paint)" stroke="#0c2455" stroke-width="1.5"/>
+  <path d="M 49 15 Q 42 45 37 91 Q 50 87 63 91 Q 57 39 51 15 Z" fill="url(#ridge)"/>
+  <path d="M 16 8 Q 50 -1 84 8" fill="none" stroke="#172036" stroke-width="3.8"/>
+  <path d="M 16 7 Q 50 -1 84 7" fill="none" stroke="#d7e2e8" stroke-width="1.8"/>
+  <path d="M 15 100 Q 50 85 85 100 Q 82 111 73 124 Q 50 117 27 124 Q 18 111 15 100 Z" fill="url(#glass)" stroke="#b0c4d2" stroke-width="1.5"/>
+  <path d="M 19 101 Q 42 91 65 94 L 48 98 L 21 106 Z" fill="#a7c4d3" opacity=".35"/>
+  <path d="M 27 125 Q 50 118 73 125 Q 79 139 73 151 Q 50 144 27 151 Q 21 139 27 125 Z" fill="url(#ridge)" stroke="#6291ca" stroke-width="1"/>
+  <path d="M 26 153 Q 50 144 74 153 Q 78 166 69 186 Q 66 193 50 195 Q 34 193 31 186 Q 22 166 26 153 Z" fill="url(#glass)" stroke="#9bb2c7" stroke-width="1.6"/>
+  <path d="M 28 155 Q 44 148 64 151 Q 46 158 31 176 Q 27 166 28 155 Z" fill="#9bb3ca" opacity=".24"/>
+  <path d="M 25 161 Q 23 188 38 197 M 75 161 Q 77 188 62 197" fill="none" stroke="#4f7eb8" stroke-width="1"/>
+  <use xlink:href="#flank"/><use xlink:href="#flank" transform="translate(100 0) scale(-1 1)"/>
+  <path d="M 9 209 Q 50 219 91 209" fill="none" stroke="#12243a" stroke-width="4"/>
+  <path d="M 9 208 Q 50 218 91 208" fill="none" stroke="#c4d1da" stroke-width="1.8"/>
+</svg>

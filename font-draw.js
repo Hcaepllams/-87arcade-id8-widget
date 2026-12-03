@@ -3,7 +3,7 @@ const zlib = require('zlib');
 const families = {};
 
 function atlas(size, font) {
-    const key = (font === 'cyber-label' || font === 'mecha-label' || font === 'frame-label' || font === 'aerogp-label') ? font : font === 'num' ? 'arcade-num' : 'arcade-label';
+    const key = (font === 'touge-label' || font === 'bayshore-label' || font === 'cyber-label' || font === 'mecha-label' || font === 'frame-label' || font === 'aerogp-label') ? font : font === 'num' ? 'arcade-num' : 'arcade-label';
     const sizes = families[key] || (families[key] = require('./assets/fonts/' + key + '.json').sizes);
     return sizes.find(f => f.size >= size) || sizes[sizes.length - 1];
 }
@@ -61,4 +61,9 @@ function text(cv, str, x, y, size, color, opts = {}) {
     return w;
 }
 
-module.exports = { text, textWidth };
+function releaseFont(key) {
+    for (const f of families[key] || []) alpha.delete(f);
+    delete families[key];
+}
+
+module.exports = { text, textWidth, releaseFont };

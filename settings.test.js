@@ -14,7 +14,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     delete oldV2.obdCoexistence;
     delete oldV2.theme;
     delete oldV2.ignitionSweep;
-    assert.deepStrictEqual(schema.THEMES.map(theme => theme.id), ['stock', 'cyber', 'cyber_tunnel', 'mecha', 'mecha_02', 'mecha_00', 'frame_78', 'frame_zero', 'frame_uni', 'aerogp', 'calibrate']);
+    assert.deepStrictEqual(schema.THEMES.map(theme => theme.id), ['stock', 'cyber', 'cyber_tunnel', 'mecha', 'mecha_02', 'mecha_00', 'frame_78', 'frame_zero', 'frame_uni', 'aerogp', 'touge', 'bayshore', 'calibrate']);
     assert.throws(() => schema.validate(Object.assign({}, initial, {theme: 'unknown'})), /仪表皮肤/);
     assert.throws(() => schema.validate(Object.assign({}, initial, {ignitionSweep: 0})), /点火扫表/);
     assert.deepStrictEqual(schema.validate(oldV2), initial);

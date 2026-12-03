@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify the published bytes offline. Set NODE8 to a Node 8.16.2 executable."""
+import base64
 import configparser
 import hashlib
 import json
@@ -7,14 +8,21 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / 'apps/club-dashboard/tools'))
+from skin_terms import TERMS
+
 OUT = ROOT / 'release/out'
 STORE = ROOT / 'store/arcade-dashboard'
-RELEASE_URL = 'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.4'
+TOOL_VERSION = "0.2.5"
+SETTINGS_VERSION = "0.2.4"
+RELEASE_URL = f'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}'
 NODE = os.environ.get('NODE8', 'node')
 assert subprocess.check_output([NODE, '--version']).strip() == b'v8.16.2'
 PATTERNS = {
@@ -24,12 +32,40 @@ PATTERNS = {
     'key': r'-{4,5} *BEGIN [^\n]*(?:PRIVATE|PUBLIC|SSH2) KEY|[P]uTTY-User-Key-File-|[o]penssh-key-v1|'
            r'(?:ssh-(?:rsa|ed25519|dss)|(?:sk-)?ecdsa-sha2-\S+|sk-ssh-ed25519\S*)\s+[A-Za-z0-9+/]{20}',
     'VIN': r'(?<![A-Za-z0-9+/])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9+/])',
-    'address': r'(?<![.\w])(?:\d{1,3}\.){3}\d{1,3}(?![.\w])',
+    'address': r'(?<![.\w])(?:\d{1,3}\.){3}\d{1,3}(?![.\w])|'
+               r'(?<![\w:])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?![\w:])',
     'network or local path': r'\bssid\b|[/]Users/|[/]home/[^/\s]+/',
 }
+TEXT_BRANDS = re.compile('|'.join([
+    r'(?<![a-zA-Z0-9])C1(?![a-zA-Z0-9])',
+    r'(?<![a-zA-Z0-9])(?i:' + '|'.join(re.escape(t) for t in TERMS if t.isascii() and t != 'C1') + r')(?![a-zA-Z0-9])',
+    *(re.escape(t) for t in TERMS if not t.isascii()),
+]))
+BASE64_VALUE = re.compile(r"""(['"])([A-Za-z0-9+/][A-Za-z0-9+/ \t\r\n]{2,}={0,2})\1""")
+BASE64_BRANDS = re.compile('|'.join(map(re.escape, TERMS)), re.I)
+
+
+def scan_text(path, text):
+    for match in BASE64_VALUE.finditer(text):
+        value = match[2]
+        encoded = ''.join(value.split())
+        if len(encoded) % 4 or re.fullmatch(r'[0-9a-f]{64}', encoded):
+            continue
+        if len(encoded) >= 64:
+            assert not BASE64_BRANDS.search(value), (path, 'brand in Base64')
+        decoded = base64.b64decode(encoded).decode('utf-8', errors='replace')
+        if '\ufffd' not in decoded and ''.join(decoded.split()).isprintable():
+            scan_text(path, decoded)
+    assert not TEXT_BRANDS.search(text), (path, 'brand in text')
+    for name, pattern in PATTERNS.items():
+        assert not re.search(pattern, text, 0 if name == 'VIN' else re.I | re.ASCII), (path, name)
 
 
 def scan(path, data, *, compressed_pixels=False):
+    text = data.decode('utf-8', errors='replace')
+    if '\ufffd' not in text and (not text or ''.join(text.split()).isprintable()):
+        scan_text(path, text)
+        return
     for name, pattern in PATTERNS.items():
         if compressed_pixels and name == 'brand':
             continue
@@ -59,7 +95,14 @@ def main():
         js("require(process.argv[1]).parse(require('fs').readFileSync(process.argv[2],'utf8'))", ROOT / parser, catalog)
     entries = json.loads(catalog.read_text())['components']
     assert [c['id'] for c in entries] == ['arcade-dashboard', 'arcade_settings']
-    assert [c['version'] for c in entries] == ['0.2.4', '0.2.3']
+    assert [c['version'] for c in entries] == [TOOL_VERSION, SETTINGS_VERSION]
+    assert entries[0]['description'] == 'Vehicle readings and thirteen cluster themes, including a screen calibration target.'
+    for locale in ('zh-CN', 'zh-Hans'):
+        assert entries[0]['texts'][locale]['description'] == '显示车辆数据，提供十三款仪表主题，含屏幕标定。'
+    assert [c['releaseNotes'] for c in entries] == [
+        '新增峠道夜战（黑白翻灯掀背车与水杯 G 仪）和午夜环线（午夜蓝快背 GT 与红针三联表）两套主题，共 13 套皮肤。',
+        '新增峠道夜战和午夜环线主题选项，并补全对应中文字库。',
+    ]
     assert entries[1]['requires']['arcade-dashboard'] == entries[0]['version']
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -80,8 +123,9 @@ def main():
                 for m in members:
                     path = Path(m.name)
                     assert m.isfile() and not path.is_absolute() and '..' not in path.parts
-                    assert not {'node_modules', 'oap-sdk', 'artifacts'} & set(path.parts)
-                    assert path.suffix not in ('.node', '.zip')
+                    assert not {'node_modules', 'oap-sdk', 'artifacts', 'test', 'tests', '__pycache__'} & set(path.parts)
+                    assert not path.name.startswith('.') and not path.name.endswith(('.test.js', '.spec.js', '~'))
+                    assert path.suffix not in ('.node', '.zip', '.tmp', '.bak', '.swp', '.log')
                     data = tar.extractfile(m).read()
                     scan(m.name, data, compressed_pixels=m.name.endswith('.rgba.z'))
                     scan(m.name, m.name.encode())
@@ -180,6 +224,7 @@ def main():
         const modules=require(p+'/mgu-app.json').modules;
         for(const f of modules) for(const c of fs.readFileSync(p+'/'+f,'utf8').match(/[^\\x00-\\x7f\\s]/g)||[])
             require('assert')(face.glyphs[c.codePointAt(0)], c);
+        require('assert').strictEqual(Object.keys(face.glyphs).length, 430);
         console.log(Object.keys(face.glyphs).length+' glyphs, 0 missing');""", app)
         js("""const p=process.argv[1], w=process.argv[2], d=w+'/donor.tgz';
         require(p+'/tools/test/synthetic_donor').tgz(d,{main:'javascript/entry.js'});
@@ -191,7 +236,8 @@ def main():
         (root / 'club-dashboard').mkdir()
         shutil.copyfile(payload / 'apps/club-dashboard/settings.js', root / 'club-dashboard/settings.js')
         run(NODE, app / 'lifecycle.test.js')
-    print('PASS catalog, payload hashes and modes, unit directives, SDK exclusions and privacy scan')
+    print('PASS catalog, payload hashes and modes, unit directives and SDK exclusions')
+    print('PASS compliance scan: 0 matches in store/ and both packages (including Base64 payloads)')
 
 
 if __name__ == '__main__':

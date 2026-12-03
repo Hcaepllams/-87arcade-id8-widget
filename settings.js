@@ -11,6 +11,8 @@ const THEMES = [
     {id: 'frame_zero', family: 'frame', ambient: true, zh: '零式羽翼', en: 'ZERO-SYS', description: '星幕与翡翠导轨'},
     {id: 'frame_uni', family: 'frame', ambient: true, zh: '精神感应', en: 'PSY-01', description: '珍珠白装甲与绯红接缝'},
     {id: 'aerogp', family: 'aerogp', ambient: true, zh: '未来方程式', en: 'AI-87', description: '三屏仪表与光学感应舱'},
+    {id: 'touge', family: 'touge', ambient: true, zh: '峠道夜战', en: 'TOUGE-87', description: '深夜山道、黑白仪表与水面平衡仪'},
+    {id: 'bayshore', family: 'bayshore', ambient: true, zh: '午夜环线', en: 'BAY-87', description: '跨海高架、红针三联表与尾灯光轨'},
     {id: 'calibrate', family: 'calibrate', zh: '屏幕标定', en: 'Calibrate', description: '像素坐标、边距与图层对齐标记'}
 ];
 const groups = [

@@ -6,6 +6,7 @@ const fs = require('fs'), path = require('path'), zlib = require('zlib');
 const {themeFor, unitPalettes} = require('./themes');
 const calibrate = require('./calibrate-render');
 const aero = require('./aerogp-render');
+const roadSkins = {touge: require('./touge-render'), bayshore: require('./bayshore-render')};
 const frame = require('./frame-render');
 const mecha = require('./mecha-render');
 const cyber = require('./cyber-render');
@@ -80,6 +81,7 @@ function carplayViewport(mode, config) {
     const index = layout ? layout.columns.findIndex(card => card.type === 'carplay') : -1;
     if (index < 0) return null;
     const family = style.skinFor(config).id;
+    if (roadSkins[family]) return roadSkins[family].viewport(mode, layout, index);
     if (family === 'aerogp') return aero.viewport(mode, layout, index);
     if (family === 'frame') return frame.viewport(mode, layout, index);
     if (family === 'mecha') return mecha.viewport(mode, layout, index);
@@ -163,6 +165,7 @@ function render(cv, data, config, draw) {
     const mode = data.mode === 'sport' ? 'sport' : 'road';
     if (config.theme === 'calibrate') return calibrate.render(cv, mode);
     const skin = style.skinFor(config);
+    if (roadSkins[skin.id]) return roadSkins[skin.id].render(cv, data, config, draw, mode, skin);
     if (skin.id === 'aerogp') return aero.render(cv, data, config, draw, mode, skin);
     if (skin.id === 'frame') return frame.render(cv, data, config, draw, mode, skin);
     if (skin.id === 'mecha') return mecha.render(cv, data, config, draw, mode, skin);
@@ -234,6 +237,6 @@ function renderBackdrop(cv, config) {
 function release() {
     backdrop = null;
     cache = {};
-    for (const renderer of [calibrate, aero, frame, mecha, cyber]) renderer.release();
+    for (const renderer of [calibrate, aero, frame, mecha, cyber, roadSkins.touge, roadSkins.bayshore]) renderer.release();
 }
 module.exports = { release, renderBackdrop, render, carplayViewport };
