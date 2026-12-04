@@ -25,7 +25,7 @@ function header(cv,mode,label) {
         const start=side<0?x:right-31;
         cv.line(start,bottom-1,start+31,bottom-1,1,paper);
     }
-    label(cv,'TOUGE // STAGE 87',83,mid+7,sport?21:24,paper);
+    label(cv,'INITIAL D // AE86',83,mid+7,sport?21:24,paper);
     for(let n=0;n<5;n++) {
         const u=cv.w/2-37+n*16;
         cv.quad([[u,mid+5],[u+3,mid+5],[u+12,mid-5],[u+9,mid-5]],n===3?amber:paper);

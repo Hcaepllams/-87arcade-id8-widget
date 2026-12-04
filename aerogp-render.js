@@ -1,9 +1,9 @@
 'use strict';
 const fs=require('fs'), path=require('path'), zlib=require('zlib');
-const {applyFactoryPixels}=require('./themes');
 const {catalog,capacity}=require('./settings');
 const {motion,sweepLevel,fraction,tintFor,opacity}=require('./cluster-draw');
 const {number,label}=require('./aerogp-font');
+const {releaseFont}=require('./font-draw');
 const metrics=new Map(catalog.map(m=>[m.key,m]));
 let scenes={};
 const pearl='#F1F6FF', mint='#56E9CC', muted='#A8C3DB', amber='#FFDC3D';
@@ -14,7 +14,7 @@ function screen(meta,layout,i) {
 }
 function metadata(mode) {return require('./assets/themes/aerogp-'+mode+'-bg.json');}
 function windowRect(r) {
-    return {x:r.x,y:r.y,w:4*Math.floor(r.w/4),h:4*Math.floor(r.h/4)};
+    return {x:r.x+8,y:r.y+8,w:4*Math.floor((r.w-16)/4),h:4*Math.floor((r.h-16)/4)};
 }
 const viewport=(mode,layout,i)=>windowRect(screen(metadata(mode),layout,i));
 function powerCurve(cv,rail,level,lit) {
@@ -26,18 +26,18 @@ function powerCurve(cv,rail,level,lit) {
     }
 }
 function header(cv,r,name) {
-    label(cv,name,r.x+2,r.y+11,11,mint);
-    const start=r.x+76;
-    cv.line(start,r.y+7,r.x+r.w-3,r.y+7,1,'#315688');
+    label(cv,name,r.x+8,r.y+20,15,mint);
+    const start=r.x+104;
+    cv.line(start,r.y+13,r.x+r.w-8,r.y+13,1,'#315688');
 }
 function bus(cv,r,card,cap) {
     header(cv,r,'CORE');
     const keys=card.metrics.slice(0,cap), lanes=Math.ceil(keys.length/7)||1, rows=Math.ceil(keys.length/lanes);
     if(!rows) label(cv,'NO METRICS',r.x+4,r.y+36,12,muted);
-    if(keys.length<card.metrics.length) label(cv,'+'+(card.metrics.length-keys.length),r.x+r.w-2,r.y+11,10,mint,'right');
-    const pitch=(r.h-18)/rows,width=Math.floor(r.w/lanes);
+    if(keys.length<card.metrics.length) label(cv,'+'+(card.metrics.length-keys.length),r.x+r.w-8,r.y+20,10,mint,'right');
+    const pitch=(r.h-32)/rows,width=Math.floor(r.w/lanes);
     return keys.map((key,i)=>{
-        const m=metrics.get(key), x=r.x+Math.floor(i/rows)*width, y=r.y+16+Math.floor((i%rows)*pitch);
+        const m=metrics.get(key), x=r.x+Math.floor(i/rows)*width, y=r.y+28+Math.floor((i%rows)*pitch);
         const compact=rows>3, size=Math.min(compact?21:32,pitch*(compact?.49:.53));
         cv.roundRect(x+1,y,width-2,Math.floor(pitch)-4,3,'#060B16BD');
         label(cv,m.label,x+6,y+(compact?14:18),compact?10:13,muted,'left',width*.42);
@@ -47,30 +47,37 @@ function bus(cv,r,card,cap) {
         return {m,x:x+width*(compact?.83:.96),y:compact?rail.y-4:rail.y-7,size,limit:width*(compact?.39:.78),rail};
     });
 }
-function datum(r) {return [Math.round(r.x+r.w/2),Math.round(r.y+r.h/2+8)];}
+function datum(r) {
+    const top=r.y+28, bottom=r.y+r.h-32;
+    return [Math.round(r.x+r.w/2),Math.round((top+bottom)/2)-6];
+}
 const chassisDatum=(mode,layout,i)=>datum(screen(metadata(mode),layout,i));
 function tyres(cv,r,card,car) {
     header(cv,r,'GRIP');
     const [x,y]=datum(r);
     cv.blit(car,x-Math.floor(car.w/2),y-Math.floor(car.h/2));
-    const w=Math.floor((r.w-car.w)/2)-8;
+    const w=(r.w-car.w)/2-9;
     const pods=['FL','FR','RL','RR'].map((id,i)=>{
-        const side=i%2?1:-1,cy=Math.round(y+(i<2?-.27:.27)*car.h);
-        const left=side<0?r.x+2:r.x+r.w-w-2, top=cy-29;
-        cv.roundRect(left,top-3,w,62,3,'#060B16BD');
-        label(cv,id,left+1,top+9,10,mint);
-        cv.line(left+22,top+6,left+w-2,top+6,1,'#315688');
+        const side=i%2?1:-1, front=i<2;
+        const cx=x+side*(car.w/2+5+w/2);
+        const cy=y+car.h*((front?.26:.824)-.5);
         const keys=[];
         if(card.pressure) keys.push(metrics.get('pressure'+id));
         if(card.temperature) keys.push(metrics.get('tyre'+id));
+        const pitch=car.w>100?41:34, top=Math.round(cy-(22+keys.length*pitch)/2);
+        cv.roundRect(cx-w/2,top,w,22+keys.length*pitch,3,'#060B16BD');
+        label(cv,id,cx,top+14,12,mint,'center');
         const readings=keys.map((m,j)=>{
-            const bottom=top+29+j*18;
-            label(cv,m.unit,left+w,bottom,8,muted,'right');
-            return {m,x:left+w-20,y:bottom,size:16,limit:w-21};
+            const bottom=top+16+(j+1)*pitch;
+            label(cv,m.unit,cx,bottom,9,muted,'center');
+            return {m,x:cx,y:bottom-10,size:pitch-13,limit:w-6,center:true};
         });
-        return {readings,pressure:card.pressure?'pressure'+id:null,heat:'tyre'+id,bar:[left,top+54,w],wheels:(i<2?[.23,.37]:[.78]).map(f=>[
-            Math.round(x+side*car.w*(i<2?.43:.41)-car.w*.047),Math.round(y+(f-.5)*car.h-car.h*.035),
-            Math.round(car.w*.094),Math.round(car.h*.07)])};
+        // Axle centres and outside tyre edges measured on the cropped photograph.
+        const wheels=(front?[.208,.309]:[.824]).map(f=>[
+            Math.round(x+side*car.w*(front?.448:.478)-2),Math.round(y+(f-.5)*car.h),
+            Math.round(car.h*(front?.067:.106))]);
+        return {readings,pressure:card.pressure?'pressure'+id:null,heat:card.temperature?'tyre'+id:null,
+            wheels,bar:[cx-w/2,top+19+keys.length*pitch,w]};
     });
     return {pods,scan:{x,y,w:car.w,h:car.h}};
 }
@@ -84,8 +91,8 @@ function arc(cv,x,y,r,start,end,width,color) {
 }
 function attitude(cv,r) {
     header(cv,r,'G-SCOPE');
-    const x=Math.round(r.x+r.w/2), y=Math.round(r.y+r.h*.47);
-    const rad=Math.floor(Math.min(r.w*.32,(r.h-66)/2));
+    const x=Math.round(r.x+r.w/2), y=Math.round(r.y+r.h*.40);
+    const rad=Math.floor(Math.min(r.w*.38,r.h*.25));
     for(const k of [.5,1]) arc(cv,x,y,rad*k,0,360,1,k===1?'#548FFF':mint);
     for(let i=0;i<32;i++) {
         const a=i*Math.PI/16, dx=Math.cos(a), dy=Math.sin(a),len=i%4?2:6;
@@ -97,18 +104,19 @@ function attitude(cv,r) {
     label(cv,'1.0 G',x+rad+3,y+3,8,muted,'left',r.w/2-rad-5);
     const directions=[['FWD','gLong',-1],['AFT','gLong',1],['L','gLat',1],['R','gLat',-1]].map(([s,key,sign],i)=>{
         const u=r.x+(i+.5)*r.w/4;
-        label(cv,s,u,r.y+r.h-19,9,muted,'center');
-        return {key,sign,x:u,y:r.y+r.h-2,size:14,limit:r.w/4-5};
+        label(cv,s,u,r.y+r.h*.72,9,muted,'center');
+        return {key,sign,x:u,y:r.y+r.h*.72+24,size:14,limit:r.w/4-5};
     });
-    return {x,y,rad,directions};
+    const bottom=r.y+r.h-12;
+    label(cv,'TOTAL G',x,bottom-39,14,mint,'center');
+    return {x,y,rad,directions,total:{x,y:bottom-3,size:32,limit:r.w-20}};
 }
 function compose(cv,mode,layout,meta) {
-    const car=Object.assign({},meta.chassis,{d:zlib.inflateSync(Buffer.from(meta.chassis.rgba,'base64'))});
-    const bay=meta.regions.bay.rect, cx=bay.x+bay.w/2;
-    const total={x:cx+49,y:bay.y+bay.h*.49,size:bay.h*.41,limit:110};
-    label(cv,'TOTAL G',cx-14,total.y-4,13,mint,'right');
+    const car=Object.assign({},meta.chassis);
+    if(layout.columns.some(card=>card.type==='tyres'))
+        car.d=zlib.inflateSync(fs.readFileSync(path.join(__dirname,'assets/themes/aerogp-'+mode+'-car.rgba.z')));
     const visor=meta.regions.visor.rect;
-    label(cv,'AI-87',visor.x+visor.w*.16,visor.y+visor.h*.53,Math.min(12,visor.w*.052),pearl);
+    label(cv,'ASURADA',visor.x+visor.w*.11,visor.y+visor.h*.53,Math.min(12,visor.w*.052),pearl);
     return layout.columns.map((card,i)=>{
         const r=screen(meta,layout,i);
         let plan;
@@ -120,21 +128,19 @@ function compose(cv,mode,layout,meta) {
             label(cv,'MAP WAITING',r.x+r.w/2,r.y+r.h/2,13,muted,'center');
             plan={hole};
         }
-        if(i===0) plan.total=total;
         return plan;
     });
 }
 function build(cv,mode,config,key) {
     const stem='./assets/themes/'+config.theme+'-'+mode+'-bg';
-    const meta=require(stem+'.json'),base=zlib.inflateSync(fs.readFileSync(path.join(__dirname,stem+'.rgba.z')));
-    const layout=config.modes[mode],display=new cv.constructor(cv.w,cv.h);
+    const meta=require(stem+'.json'), layout=config.modes[mode];
+    const factory=JSON.stringify([layout.primary,layout.columns])===meta.factory.key;
+    const file=stem+(factory?'.factory':'')+'.rgba.z';
+    const base=zlib.inflateSync(fs.readFileSync(path.join(__dirname,file)));
+    const display=new cv.constructor(cv.w,cv.h);
     display.d.set(base);
-    let plans=meta.plans;
-    if (JSON.stringify([layout.primary, layout.columns]) === meta.factory.key) {
-        applyFactoryPixels(base, meta.factory);
-        display.d.set(base);
-        plans = meta.factory.plans;
-    } else if(JSON.stringify(layout.columns)!==JSON.stringify(meta.columns)||layout.primary!==meta.primary) {
+    let plans=factory?meta.factory.plans:meta.plans;
+    if(!factory && (JSON.stringify(layout.columns)!==JSON.stringify(meta.columns)||layout.primary!==meta.primary)) {
         const restore=zlib.inflateSync(Buffer.from(meta.restore,'base64'));
         for(let i=0;i<base.length;i++) display.d[i]^=restore[i];
         plans=compose(display,mode,layout,meta);
@@ -167,19 +173,6 @@ function visor(cv,r,anim,ms,hot) {
         }
     }
 }
-function switches(cv,bay,mode,hot,ms) {
-    const w=Math.floor((bay.w-22)/3), gap=5, y=Math.round(bay.y+bay.h*.61), h=Math.floor(bay.h*.37);
-    ['CIRCUIT','AERO','BOOST'].forEach((s,i)=>{
-        const x=Math.round(bay.x+bay.w/2+(i-1)*(w+gap)-w/2);
-        const active=[mode==='road',mode==='sport',hot][i];
-        const color=['#73DCFF',mint,amber][i], dim=i===2?'#955457':'#557072';
-        cv.roundRect(x,y,w,h,3,active?['#285579','#1B5E43','#9C4237'][i]:'#273236');
-        cv.roundRect(x+2,y+2,w-4,h-5,2,active?['#123749','#103F2E','#582723'][i]:'#131c1f');
-        cv.fillRect(x+5,y+4,3,h-10,active?color:dim);
-        label(cv,s,x+w/2+1,y+h*.70,Math.min(13,h*.57),active?color:dim,'center',w-30);
-        if(i===2) cv.circle(x+w-8,y+h/2,2,opacity(hot?amber:mint,ms===null?.64:.58+.40*Math.cos(ms/380)));
-    });
-}
 function render(cv,data,config,draw,mode,skin) {
     const key=JSON.stringify(config);
     if(!scenes[mode]||scenes[mode].key!==key) scenes[mode]=build(cv,mode,config,key);
@@ -196,14 +189,14 @@ function render(cv,data,config,draw,mode,skin) {
     }
     function reading(q) {
         const v=value(q.m.key), tint=tintFor(q.m.key,v,config,skin);
-        digit(q,v,q.m.decimals,Number.isFinite(v)?pearl:skin.missing,'right','',
+        digit(q,v,q.m.decimals,Number.isFinite(v)?pearl:skin.missing,q.center?'center':'right','',
             tint!==skin.text && tint!==skin.missing?tint:null);
     }
     if(!scene.ignitionDigits) for(const plan of plans) {
         if(plan.bank) plan.bank.forEach(reading);
         if(plan.pods) plan.pods.forEach(pod=>pod.readings.forEach(reading));
-        if(plan.total) digit(plan.total,total,2,amber,'center','g');
         if(plan.g) {
+            digit(plan.g.total,total,2,amber,'center','g');
             for(const q of plan.g.directions) {
                 const v=value(q.key);
                 digit(q,Number.isFinite(v)?Math.max(0,v*q.sign):null,2,pearl,'center','g');
@@ -215,18 +208,17 @@ function render(cv,data,config,draw,mode,skin) {
     const signature=status+digits.map(([s,q,c,align,alert])=>s+c+(alert||'')).join('|');
     if(scene.signature!==signature) {
         display.d.set(base);
-        if(status) label(display,status,scene.regions.bay.rect.x+5,scene.regions.bay.rect.y+12,9,p[1]);
+        if(status) label(display,status,scene.regions.visor.rect.x+scene.regions.visor.rect.w*.68,scene.regions.visor.rect.y+15,9,p[1]);
         for(const [s,q,c,align,alert] of digits) {
             number(display,s,q.x,q.y,q.size,c,align,q.limit);
-            if(alert) display.fillRect(q.x+1,q.y-q.size*.65,2,q.size*.45,alert);
+            if(alert) display.fillRect(q.x+(q.center?q.limit/2:1),q.y-q.size*.65,2,q.size*.45,alert);
         }
         scene.signature=signature;
     }
     cv.d.set(display.d);
     if(cv._onText) for(const [s,q,c,a] of digits) cv._onText(s,q.x,q.y,q.size,c,{align:a,font:'aerogp',limit:q.limit});
     const hot=!!anim||value('boost')>=1.2;
-    visor(cv,scene.regions.visor.rect,anim,ms,hot);
-    switches(cv,scene.regions.bay.rect,mode,hot,ms);
+    visor(cv,scene.regions.visor.rect,anim,Math.floor(ms/300)*300,hot);
     for(const plan of plans) {
         if(plan.bank) for(const {m,rail} of plan.bank) {
             powerCurve(cv,rail,sweepLevel(fraction(value(m.key),m.min,m.max),anim),true);
@@ -236,19 +228,23 @@ function render(cv,data,config,draw,mode,skin) {
                 const live=fraction(value(heat),0,100)||0;
                 const level=anim?anim.wheels[i]*(1-anim.settle)+live*anim.settle:live;
                 const heatColor=level<.2?'#51CEE5':level<.60?mint:level<.85?spectrum[3]:spectrum[5];
-                for(const wheel of wheels) cv.roundRect(wheel[0],wheel[1],wheel[2],wheel[3],2,opacity(heatColor,level));
+                const psi=sweepLevel(fraction(value(pressure),0,4),anim);
+                for(const [wx,wy,wh] of wheels) {
+                    if(heat || anim) cv.roundRect(wx,wy-wh/2,4,wh,2,opacity(heatColor,.24+.64*level));
+                    if(pressure || anim) cv.fillRect(wx+1,wy+wh/2-wh*psi,2,wh*psi,mint);
+                }
                 const [bx,by,bw]=bar, end=bw*level;
-                if(pressure) cv.fillRect(bx,by-4,bw*sweepLevel(fraction(value(pressure),0,4),anim),1,mint);
+                if(pressure) cv.fillRect(bx,by-1,bw*psi,1,mint);
                 if(end>0) cv.convex([[bx,by+3],[bx+end*.12,by+1],[bx+end*.40,by],
                     [bx+end,by-1],[bx+end*.92,by+2],[bx+end*.68,by+3]],heatColor);
             });
             if(hot) {
-                const {x,y,w,h}=plan.scan, tail=y+h/2-1;
+                const {x,y,w,h}=plan.scan, tail=y+h*(.894-.5);
                 const length=w*(.15+.12*(anim?anim.rise:1));
                 for(const side of [-1,1]) {
-                    const u=x+side*w*.11;
-                    cv.convex([[u-w*.065,tail],[u+w*.065,tail],[u,tail+length+3]],'#1668FF70');
-                    cv.convex([[u-w*.05,tail],[u+w*.05,tail],[u,tail+length]],'#387BFF');
+                    const u=x+side*w*.115;
+                    cv.convex([[u-w*.048,tail],[u+w*.048,tail],[u,tail+length+3]],'#1668FF70');
+                    cv.convex([[u-w*.039,tail],[u+w*.039,tail],[u,tail+length]],'#38C8FF');
                     cv.convex([[u-w*.028,tail],[u+w*.028,tail],[u,tail+length*.72]],'#FFAF43');
                 }
             }
@@ -256,7 +252,7 @@ function render(cv,data,config,draw,mode,skin) {
                 const {x,y,w,h}=plan.scan;
                 const pos=(ms%4200)/4200;
                 const sy=Math.round(y+(pos-.5)*(h-6));
-                cv.fillRect(x-w*.40,sy,w*.80,1,'#67F4E8C0');
+                cv.fillRect(x-w*.065,sy,w*.13,1,'#67F4E8C0');
                 cv.fillRect(x-3,sy,6,1,amber);
             }
         }
@@ -292,6 +288,7 @@ function render(cv,data,config,draw,mode,skin) {
 }
 function release() {
     scenes = {};
+    releaseFont('aerogp-label');
 }
 
 module.exports={release,render,compose,chassisDatum,viewport};

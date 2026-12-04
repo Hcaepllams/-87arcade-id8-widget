@@ -1,6 +1,6 @@
 # 87 Arcade 设置
 
-`arcade_settings 0.1.4` 是 BMW ID8 的原生中控设置应用。启动器显示固定的 87 ARCADE 官方图标，进入后左上角显示俱乐部字标。图形界面使用 `mgu-render/1`，按可用屏宽调整布局，支持触摸和 CCU 旋钮。图形服务不可用时回退到原生 RHMI 列表。
+`arcade_settings 0.2.5` 是 BMW ID8 的原生中控设置应用。启动器显示固定的 87 ARCADE 官方图标，进入后左上角显示俱乐部字标。图形界面使用 `mgu-render/1`，按可用屏宽调整布局，支持触摸和 CCU 旋钮。图形服务不可用时回退到原生 RHMI 列表。
 
 ROAD 和 SPORT 各自保存栏数、主栏、卡片类型和指标顺序。数据卡可从 28 项指标中选择。温度和压力分别设置颜色阈值，OBD 共存开关对两种仪表模式同时生效。完整参数见[仪表说明](../README.md)。
 
@@ -15,10 +15,4 @@ ROAD 和 SPORT 各自保存栏数、主栏、卡片类型和指标顺序。数�
 
 在仓库根目录运行 `node cid-settings/lifecycle.test.js` 可检查触摸、旋钮、图形协议、RHMI 回退和两种屏宽下的控件布局。运行 `node settings.test.js` 可检查设置迁移、Unix socket 和落盘。
 
-运行 `python3 cid-settings/build.py` 会生成应用目录和源码包。构建使用 MGU Store 的 ID8 模板与打包工具、idrive7-apps 的绘图库和字体工具，以及 Pillow、fontTools 和中文字库。可用 `SETTINGS_CJK_FONT` 指定字体。
-
-| 环境变量 | 默认位置（相对本目录） | 用途 |
-| --- | --- | --- |
-| `MGU_STORE` | `../../mgu-store` | 原生应用模板与打包工具 |
-| `IDRIVE7_APPS` | `../../idrive7-apps` | 绘图库与字体工具 |
-| `DASHBOARD_DIR` | `..` | 共享配置模型与俱乐部标志 |
+把 `ARCADE_RELEASE_WORKSPACE` 指向完整发布工作区，再运行 `python3 cid-settings/build.py`。脚本在该工作区生成应用目录和源码包，使用其中的 MGU Store 模板、idrive7-apps 绘图库和字体工具。Python 需要 Pillow 和 fontTools，可用 `SETTINGS_CJK_FONT` 指定本机字体。

@@ -2,18 +2,20 @@
 """Assemble the offline Store release from the dashboard and baked settings sources."""
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tarfile
+import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ['ARCADE_RELEASE_WORKSPACE']).resolve()
 STORE = ROOT / "store/arcade-dashboard"
 OUT = ROOT / "release/out"
 DASH = ROOT / "apps/club-dashboard"
 SETTINGS = ROOT / "apps/club-settings"
-TOOL_VERSION = "0.2.5"
-SETTINGS_VERSION = "0.2.4"
+TOOL_VERSION = "0.2.6"
+SETTINGS_VERSION = "0.2.5"
 BASE = f"https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}"
 
 
@@ -68,12 +70,14 @@ def tool():
     meta = dict(id="arcade-dashboard", kind="tool", version=TOOL_VERSION, mguHmi=["ID8"],
                 requires={"mgu-deploy": "0.7.0", "cluster-render": "0.5.10"}, uninstallable=True,
                 title="87 Arcade Cluster", description="Vehicle readings and thirteen cluster themes, including a screen calibration target.",
-                releaseNotes="新增峠道夜战（黑白翻灯掀背车与水杯 G 仪）和午夜环线（午夜蓝快背 GT 与红针三联表）两套主题，共 13 套皮肤。")
+                releaseNotes="更新多套仪表主题的背景与车辆图层，保留 13 套主题（含屏幕标定）。")
     names = ["arcade-dashboard", "arcade-carplay-feed"]
     units = [name + ".service" for name in names]
     write_json(STORE / "component.json", dict(meta, files=files, units=[dict(name=u) for u in units],
                enable=[dict(unit=u, target="multi-user.target") for u in units], recmgr=names, restart=units))
-    subprocess.run([ROOT / "mgu-store/deploy/hu", "artifact", STORE, "--out", OUT], check=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run([ROOT / "mgu-store/deploy/hu", "artifact", STORE, "--out", tmp], check=True)
+        shutil.move(Path(tmp) / f"arcade-dashboard@{TOOL_VERSION}.tgz", OUT / f"arcade-dashboard-{TOOL_VERSION}.tgz")
     return meta
 
 
@@ -88,11 +92,11 @@ def settings():
         target = dest / path
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(SETTINGS / path, target)
-    shutil.copyfile(SETTINGS / name, OUT / name)
+    shutil.copyfile(SETTINGS / name, OUT / f"arcade_settings-{SETTINGS_VERSION}.tgz")
     meta = dict(id="arcade_settings", kind="app", version=SETTINGS_VERSION, build="unit", mguHmi=["ID8"],
                 requires={"arcade-dashboard": TOOL_VERSION, "cluster-render": "0.4.0"}, uninstallable=True,
                 title="87 Arcade Settings", description="Choose dashboard layouts, readings and colour thresholds.",
-                releaseNotes="新增峠道夜战和午夜环线主题选项，并补全对应中文字库。")
+                releaseNotes="使用正式主题名称，设置页采用 7+6 两行网格，并重烘 435 字字图集。")
     write_json(dest / "component.json", dict(meta, files=files))
     return meta
 
@@ -108,7 +112,7 @@ def main():
     for entry, (title, description) in zip(entries, localized):
         tag = entry["id"] + "@" + entry["version"]
         name = tag + ".tgz"
-        file = OUT / (tag + ".src.tgz" if entry["kind"] == "app" else name)
+        file = OUT / (entry["id"] + "-" + entry["version"] + ".tgz")
         url = f"{BASE}/{file.name}"
         translation = dict(title=title, description=description)
         # Store validates the local installation name independently of the download URL.

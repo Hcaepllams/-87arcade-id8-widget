@@ -8,7 +8,7 @@ function header(cv,mode,label) {
     for(let j=2;j<h-2;j+=3) cv.fillRect(x+2,y+j,w-4,1,j%2?'#344559':'#2f4053');
     cv.fillRect(x,y,w,1,metal);
     cv.fillRect(x,y+h-3,w,3,'#133880');
-    label(cv,'BAY-87 // LOOP-01',x+15,mid+6,20,white);
+    label(cv,'WANGAN MIDNIGHT // S30Z',x+15,mid+6,20,white,'left',cv.w/2-120-x);
     cv.fillRect(cv.w/2-100,mid-4,200,10,navy);
     label(cv,'BOOST PEAK',cv.w-55,mid+5,16,white,'right');
     return mid;

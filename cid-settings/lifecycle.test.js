@@ -211,6 +211,17 @@ function checkResponsiveControls(width) {
         check();
     }
     ui.openPage('general');
+    const themes = require('./src/settings').THEMES;
+    for (const theme of themes) {
+        config.theme = theme.id;
+        const controls = check().filter(t => t.key.startsWith('theme:'));
+        assert.strictEqual(controls.length, themes.length);
+        for (const [i, t] of controls.entries()) {
+            assert(ui.g.textWidth(themes[i].zh, 22) + 12 <= t.w, width + ' theme text overflow: ' + themes[i].zh);
+        }
+        const available = controls[controls.length - 1].x + controls[controls.length - 1].w - controls[0].x;
+        assert(ui.g.textWidth('仪表皮肤', 29) + 12 + ui.g.textWidth(theme.description, 22) <= available);
+    }
     const options = check().filter(t => t.key.startsWith('obd-mode:'));
     assert.deepStrictEqual(options.map(t => t.key.slice(9)), ['standard', 'coex']);
     options.forEach((t, i) => assert(ui.g.textWidth(obdModes[i].label, 22) + 16 <= t.w));

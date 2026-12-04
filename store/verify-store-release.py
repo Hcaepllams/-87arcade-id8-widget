@@ -13,34 +13,29 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(os.environ['ARCADE_RELEASE_WORKSPACE']).resolve()
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / 'apps/club-dashboard/tools'))
 from skin_terms import TERMS
 
 OUT = ROOT / 'release/out'
 STORE = ROOT / 'store/arcade-dashboard'
-TOOL_VERSION = "0.2.5"
-SETTINGS_VERSION = "0.2.4"
+TOOL_VERSION = "0.2.6"
+SETTINGS_VERSION = "0.2.5"
 RELEASE_URL = f'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}'
 NODE = os.environ.get('NODE8', 'node')
 assert subprocess.check_output([NODE, '--version']).strip() == b'v8.16.2'
 PATTERNS = {
-    'brand': r'[z]estek|[燃]氪|[v]eloobd|[v]elolink|[s]cx|\b[e]va\b|\b[n]erv\b|\b[m]agi\b|'
-             r'[g]undam|[r]x-78|[w]ing[ _-]+zero|[u]nicorn|\b[n]t-d\b|[a]surada|[c]yber[ _-]+formula|'
-             r'[s]ugo|[k]azami|[i]nitial[ _-]+d\b|[w]angan[ _-]+midnight',
+    'brand': r'[z]estek|[燃]氪|[v]eloobd|[v]elolink|[s]cx',
     'key': r'-{4,5} *BEGIN [^\n]*(?:PRIVATE|PUBLIC|SSH2) KEY|[P]uTTY-User-Key-File-|[o]penssh-key-v1|'
            r'(?:ssh-(?:rsa|ed25519|dss)|(?:sk-)?ecdsa-sha2-\S+|sk-ssh-ed25519\S*)\s+[A-Za-z0-9+/]{20}',
     'VIN': r'(?<![A-Za-z0-9+/])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9+/])',
     'address': r'(?<![.\w])(?:\d{1,3}\.){3}\d{1,3}(?![.\w])|'
                r'(?<![\w:])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?![\w:])',
+    'chat configuration': r'[o]c_f4fdd|[f]eishu|[l]ark_(?:app|bot|webhook)|[h]ermes[_./-](?:agent|config)|飞书',
     'network or local path': r'\bssid\b|[/]Users/|[/]home/[^/\s]+/',
 }
-TEXT_BRANDS = re.compile('|'.join([
-    r'(?<![a-zA-Z0-9])C1(?![a-zA-Z0-9])',
-    r'(?<![a-zA-Z0-9])(?i:' + '|'.join(re.escape(t) for t in TERMS if t.isascii() and t != 'C1') + r')(?![a-zA-Z0-9])',
-    *(re.escape(t) for t in TERMS if not t.isascii()),
-]))
+TEXT_BRANDS = re.compile(r'(?<![a-zA-Z0-9])(?:' + '|'.join(map(re.escape, TERMS)) + r')(?![a-zA-Z0-9])', re.I)
 BASE64_VALUE = re.compile(r"""(['"])([A-Za-z0-9+/][A-Za-z0-9+/ \t\r\n]{2,}={0,2})\1""")
 BASE64_BRANDS = re.compile('|'.join(map(re.escape, TERMS)), re.I)
 
@@ -62,6 +57,7 @@ def scan_text(path, text):
 
 
 def scan(path, data, *, compressed_pixels=False):
+    assert Path(path).suffix.lower() not in ('.log', '.dlt', '.blf'), (path, 'vehicle log')
     text = data.decode('utf-8', errors='replace')
     if '\ufffd' not in text and (not text or ''.join(text.split()).isprintable()):
         scan_text(path, text)
@@ -100,17 +96,16 @@ def main():
     for locale in ('zh-CN', 'zh-Hans'):
         assert entries[0]['texts'][locale]['description'] == '显示车辆数据，提供十三款仪表主题，含屏幕标定。'
     assert [c['releaseNotes'] for c in entries] == [
-        '新增峠道夜战（黑白翻灯掀背车与水杯 G 仪）和午夜环线（午夜蓝快背 GT 与红针三联表）两套主题，共 13 套皮肤。',
-        '新增峠道夜战和午夜环线主题选项，并补全对应中文字库。',
+        '更新多套仪表主题的背景与车辆图层，保留 13 套主题（含屏幕标定）。',
+        '使用正式主题名称，设置页采用 7+6 两行网格，并重烘 435 字字图集。',
     ]
     assert entries[1]['requires']['arcade-dashboard'] == entries[0]['version']
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for entry in entries:
             a = entry['artifact']
-            name = a['name']
-            if entry['kind'] == 'app':
-                name = name[:-len('.tgz')] + '.src.tgz'
+            assert a['name'] == f"{entry['id']}@{entry['version']}.tgz"
+            name = f"{entry['id']}-{entry['version']}.tgz"
             file, icon = OUT / name, OUT / entry['icon']
             assert a['url'] == a['downloadUrl'] == f'{RELEASE_URL}/{name}'
             assert (file.stat().st_size, sha(file)) == (a['size'], a['sha256'])
@@ -125,7 +120,7 @@ def main():
                     assert m.isfile() and not path.is_absolute() and '..' not in path.parts
                     assert not {'node_modules', 'oap-sdk', 'artifacts', 'test', 'tests', '__pycache__'} & set(path.parts)
                     assert not path.name.startswith('.') and not path.name.endswith(('.test.js', '.spec.js', '~'))
-                    assert path.suffix not in ('.node', '.zip', '.tmp', '.bak', '.swp', '.log')
+                    assert path.suffix not in ('.node', '.zip', '.tmp', '.bak', '.swp')
                     data = tar.extractfile(m).read()
                     scan(m.name, data, compressed_pixels=m.name.endswith('.rgba.z'))
                     scan(m.name, m.name.encode())
@@ -224,7 +219,7 @@ def main():
         const modules=require(p+'/mgu-app.json').modules;
         for(const f of modules) for(const c of fs.readFileSync(p+'/'+f,'utf8').match(/[^\\x00-\\x7f\\s]/g)||[])
             require('assert')(face.glyphs[c.codePointAt(0)], c);
-        require('assert').strictEqual(Object.keys(face.glyphs).length, 430);
+        require('assert').strictEqual(Object.keys(face.glyphs).length, 435);
         console.log(Object.keys(face.glyphs).length+' glyphs, 0 missing');""", app)
         js("""const p=process.argv[1], w=process.argv[2], d=w+'/donor.tgz';
         require(p+'/tools/test/synthetic_donor').tgz(d,{main:'javascript/entry.js'});

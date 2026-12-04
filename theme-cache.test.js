@@ -7,9 +7,9 @@ const {THEMES, defaults, geometry} = require('./settings');
 // Inspect the actual module roots in this process, without adding diagnostics to the vehicle.
 const roots = {
     'render': '[staticPixels, titlePixels]', 'configured-render': '[cache, backdrop]',
-    'font-draw': "['touge-label','bayshore-label'].map(k=>(families[k]||[]).map(f=>alpha.get(f)))",
+    'font-draw': "['cyber-label','mecha-label','frame-label','touge-label','bayshore-label','aerogp-label'].map(k=>(families[k]||[]).map(f=>alpha.get(f)))",
     'touge-render': '[module.exports.sceneCache()]', 'bayshore-render': '[module.exports.sceneCache()]',
-    'mecha-render': '[scenes]', 'cyber-render': '[glass, scenes]',
+    'mecha-render': '[scenes]', 'cyber-render': '[scenes]',
     'aerogp-render': '[scenes]', 'frame-render': '[scenes]', 'calibrate-render': '[overlays]'
 };
 const load = Module._extensions['.js'], inspect = {}, sections = {};
@@ -59,8 +59,7 @@ for (const theme of THEMES) {
         let cards, topInset = 0, edge = 0;
         if (theme.family === 'aerogp') {
             const regions = require('./assets/themes/aerogp-' + mode + '-bg.json').regions;
-            cards = ['left','center','right','bay'].map(k => regions[k].rect);
-            topInset = edge = 5; // The baked glass extends five pixels outside its content.
+            cards = ['left','center','right'].map(k => regions[k].rect);
         } else {
             const section = sections[theme.family + '-render'];
             cards = section ? section(mode, layout) : geometry(mode, layout);
@@ -71,7 +70,7 @@ for (const theme of THEMES) {
             assert(r.x - edge >= margin && r.x + r.w + edge <= placement.w - margin, theme.id + ' ' + mode);
         }
     }
-    if (theme.id==='touge' || theme.id==='bayshore') for (const mode of ['road','sport']) {
+    if (theme.family && theme.id !== 'calibrate') for (const mode of ['road','sport']) {
         const layout=config.modes[mode];
         layout.columns[0].saved={};
         draw(mode);
@@ -106,37 +105,23 @@ for (const theme of THEMES) {
     for (const buf of resident()) assert(!old.has(buf), theme.id + ' retained a pixel buffer');
 }
 
-for (const theme of ['mecha','mecha_02','mecha_00','aerogp']) for (const mode of ['road','sport']) {
-    const layout = config.modes[mode];
-    config.theme = theme;
-    const family = theme === 'aerogp' ? theme : 'mecha';
-    const meta = require('./assets/themes/' + family + '-' + mode + '-bg.json');
-    const owner = family === 'mecha' ? meta.preset : meta;
-    const key = family === 'mecha' ? 'underlay' : 'restore', descriptor = Object.getOwnPropertyDescriptor(owner, key);
-    Object.defineProperty(owner, key, {get() { assert.fail('factory layout restored the underlay'); }, configurable:true});
+for (const theme of THEMES.filter(t=>t.family && t.id!=='calibrate')) for (const mode of ['road','sport']) {
+    config.theme=theme.id;
+    const layout=config.modes[mode], name=theme.id.replace('_','-')+'-'+mode+'-bg';
+    const meta=require('./assets/themes/'+name+'.json');
+    const scenes=inspect[theme.family+'-render'];
+    const slot=theme.family==='mecha'?theme.id+mode:mode;
+    const field=['touge','bayshore'].includes(theme.id)?'plan':'plans';
+    const plans=meta.factory.scene?meta.factory.scene.plans:meta.factory.plans;
     draw(mode);
-    Object.defineProperty(owner, key, descriptor);
-    const expected = Buffer.from(canvas[mode].d);
-    if (theme === 'aerogp') assert.strictEqual(inspect['aerogp-render']()[0][mode].plans,
-        require('./assets/themes/aerogp-' + mode + '-bg.json').factory.plans);
-    // Saved preferences are invisible and force the movable-layout compositor.
-    layout.columns[0].saved = {};
-    draw(mode);
-    assert(expected.equals(Buffer.from(canvas[mode].d)), theme + ' ' + mode + ' factory pixels');
-    delete layout.columns[0].saved;
-}
-for (const theme of ['touge','bayshore']) for (const mode of ['road','sport']) {
-    config.theme=theme;
-    const layout=config.modes[mode];
-    draw(mode);
-    const factory=inspect[theme+'-render']()[0][mode];
-    const meta=require('./assets/themes/'+theme+'-'+mode+'-bg.json');
-    assert.strictEqual(factory.plan,meta.factory.plans);
+    assert.strictEqual(scenes()[0][slot][field],plans);
+    const staticPixels=Buffer.from(scenes()[0][slot].base);
     const expected=Buffer.from(canvas[mode].d);
     layout.columns[0].saved={};
     draw(mode);
-    assert.notStrictEqual(inspect[theme+'-render']()[0][mode].plan,meta.factory.plans);
-    assert(expected.equals(Buffer.from(canvas[mode].d)),theme+' '+mode+' factory pixels');
+    assert.notStrictEqual(scenes()[0][slot][field],plans);
+    assert(staticPixels.equals(Buffer.from(scenes()[0][slot].base)),theme.id+' '+mode+' static factory pixels');
+    assert(expected.equals(Buffer.from(canvas[mode].d)),theme.id+' '+mode+' factory pixels');
     delete layout.columns[0].saved;
 }
 console.log('PASS: thirteen themes release their RGBA roots, warm ROAD/SPORT reuse, and factory/compose pixels match');

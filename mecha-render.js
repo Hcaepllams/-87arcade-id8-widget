@@ -1,9 +1,11 @@
 'use strict';
-const fs = require('fs'), path = require('path'), zlib = require('zlib');
+const {releaseFont} = require('./font-draw');
+const zlib = require('zlib');
+const heroScene = require('./hero-scene');
 const style = require('./cluster-draw');
 const {catalog, capacity} = require('./settings');
 const {number, label} = require('./mecha-font');
-const {applyFactoryPixels, themeFor, unitPalettes} = require('./themes');
+const {themeFor, unitPalettes} = require('./themes');
 const metrics = new Map(catalog.map(m => [m.key,m]));
 let scenes = {};
 const fmt = (v,n) => Number.isFinite(v) ? v.toFixed(n) : '--';
@@ -91,7 +93,6 @@ function telemetry(cv,r,card,cap,bg,sport) {
 }
 function tyreBay(cv,r,card,bg,sport) {
     const {car,p}=bg, x=Math.round(r.x+r.w/2), y=Math.round(r.y+r.h*.51);
-    cv.blit(car,x-Math.floor(car.w/2),y-Math.floor(car.h/2));
     brackets(cv,x,y,car.w/2+3,car.h/2+8,sport?10:16,3,p.amber);
     for (const sign of [-1,1]) {
         const bx=x+sign*(car.w/2+3);
@@ -100,23 +101,23 @@ function tyreBay(cv,r,card,bg,sport) {
     const podW=Math.min(sport?68:96,Math.floor((r.w-car.w)/2)-8);
     const pods=['FL','FR','RL','RR'].map((name,i) => {
         const dx=i%2?1:-1, sy=Math.round(y+(i<2?-.285:.285)*car.h);
-        const wx=Math.round(x+dx*(car.w/2-4));
+        const wx=x+dx*(Math.ceil(car.w/2)+2);
         const keys=[];
         if (card.pressure) keys.push(metrics.get('pressure'+name));
         if (card.temperature) keys.push(metrics.get('tyre'+name));
         const row=sport?36:48,h=24+keys.length*row,top=Math.round(sy-h/2);
-        const left=dx<0 ? x-Math.ceil(car.w/2)-7-podW : x+Math.ceil(car.w/2)+7;
+        const left=dx<0 ? r.x+2 : r.x+r.w-2-podW;
         plate(cv,bg.armor,left,top,podW,h);
         const gaugeX=dx<0 ? left+4 : left+podW-9;
-        const right=left+podW-(dx<0?5:13),limit=podW-18;
-        label(cv,name,right,top+16,sport?10:13,p.green,'right');
+        const center=left+podW/2-dx*3,limit=podW-18;
+        label(cv,name,center,top+16,sport?10:13,p.green,'center');
         const readings=keys.map((m,j) => {
             const by=top+21+(j+1)*row;
-            label(cv,m.unit,right,by-2,9,p.amber,'right');
-            return {m,x:right,y:by-14,size:sport?20:29,limit};
+            label(cv,m.unit,center,by-2,9,p.amber,'center');
+            return {m,x:center,align:'center',y:by-14,size:sport?20:29,limit};
         });
         const cells=meter(cv,gaugeX,top+9,5,h-18,10,true,p);
-        return {readings,cells,heat:'tyre'+name,wheel:[wx-3,sy-(sport?10:15),6,sport?20:30]};
+        return {readings,cells,heat:'tyre'+name,wheel:[wx-2,sy-(sport?10:15),4,sport?20:30]};
     });
     label(cv,'THERMAL // LOCK',x,y+car.h/2+31,sport?10:13,p.green,'center');
     return {pods,scan:{x,y,w:car.w,h:car.h}};
@@ -158,27 +159,46 @@ function radar(cv,r,bg,sport) {
     label(cv,'[TOTAL G]',x,top+20,13,p.amber,'center');
     return {x,y,rad,edge,directions,total:{x,y:bottom-9,size:sport?44:59,limit:w-24}};
 }
-function compose(display,mode,layout,meta) {
+function compose(display,mode,layout,meta,theme) {
     const decode = a => ({w:a.w,h:a.h,d:zlib.inflateSync(Buffer.from(a.rgba,'base64'))});
-    const p=meta.palette,bg={car:decode(meta.chassis),armor:decode(meta.armor),p};
+    const palette=meta.palette, car=heroScene.hero(theme,mode), bg={car,armor:decode(meta.armor),p:palette};
     const rects=sections(mode,layout),sport=mode==='sport';
-    const titles={tyres:'THERMAL BAY',g:'G VECTOR',data:'TELEMETRY CORE',carplay:'MAP'};
+    const titles={tyres:'THERMAL BAY',g:'G VECTOR',data:'MAGI // TELEMETRY',carplay:'MAP'};
     const plans=layout.columns.map((card,i)=>{
         const r=rects[i];
-        display.fillRect(r.x,r.y,5,17,p.green);
-        label(display,titles[card.type],r.x+12,r.y+17,sport?16:20,p.ink);
+        display.fillRect(r.x,r.y,5,17,palette.green);
+        label(display,titles[card.type],r.x+12,r.y+17,sport?16:20,palette.ink,'left',r.w-20);
         display.line(r.x,r.y+25,r.x+r.w-4,r.y+25,1,'#8A7696');
         if (card.type==='tyres') return tyreBay(display,r,card,bg,sport);
         if (card.type==='g') return {radar:radar(display,r,bg,sport)};
         if (card.type==='data') return {bank:telemetry(display,r,card,capacity(mode,layout,i),bg,sport)};
         const hole=windowRect(r);
         display.fillRect(hole.x,hole.y,hole.w,hole.h,'#100E19');
-        label(display,'MAP WAITING',hole.x+hole.w/2,hole.y+hole.h/2,15,p.ink,'center');
+        label(display,'MAP WAITING',hole.x+hole.w/2,hole.y+hole.h/2,15,palette.ink,'center');
         return {hole};
     });
-    return plans;
+    const variant=unitPalettes[theme];
+    const p=Object.assign({stripe:'#2B201C',stripeLight:palette.amber,beam:null,
+        pulse:[85,235,154,163,-53,-86],envelope:'#7F6997',core:'#FFF6C8'},palette,variant);
+    if (variant) {
+        tintLayer(display.d,variant);
+        const head=mode==='sport'?36:44;
+        const top=Math.floor((head-13)/2), badge=(top*display.w+156)*4;
+        display.fillRect(157,top,140,13,Array.from(display.d.subarray(badge,badge+4)));
+        label(display,'NERV // '+themeFor({theme}).en,226,top+13,13,p.ink,'center',136);
+        stripes(display,p,head/2-4,0);
+        for (const plan of plans) for (const meter of plan.bank||plan.pods||[])
+            for (const cell of meter.cells)
+                cell.color=cell.color===palette.green?p.green:cell.color===palette.amber?p.amber:p.crimson;
+    }
+    p.beamGlow=p.beam?p.beam+'38':'#51EC9F38';
+    p.beamCore=p.beam?p.beam+'CA':'#79FFBCCA';
+    p.halo=variant?p.green+'45':'#FFB34545';
+    // Blit after tinting the cockpit to preserve each livery and its neutral glazing.
+    for (const plan of plans) if (plan.scan)
+        display.blit(car,plan.scan.x-Math.floor(car.w/2),plan.scan.y-Math.floor(car.h/2));
+    return {plans,p};
 }
-
 function tintLayer(d,{cube,steel}) {
     for (let i=0;i<d.length;i+=4) {
         const r=d[i],g=d[i+1],b=d[i+2];
@@ -193,64 +213,25 @@ function tintLayer(d,{cube,steel}) {
     }
 }
 
-function build(cv,mode,config) {
-    const stem='./assets/themes/mecha-'+mode+'-bg', meta=require(stem+'.json');
-    const {preset,palette}=meta, layout=config.modes[mode];
-    const display=new cv.constructor(cv.w,cv.h), variant=unitPalettes[config.theme];
-    let plans,base=zlib.inflateSync(fs.readFileSync(path.join(__dirname,stem+'.rgba.z')));
-    const key = JSON.stringify([layout.primary,layout.columns]);
-    if (key === meta.factory.key) {
-        plans = meta.factory.plans;
-        applyFactoryPixels(base, meta.factory);
-    } else if (preset.key === key) {
-        plans=preset.plans;
-    } else {
-        const underlay=zlib.inflateSync(Buffer.from(preset.underlay,'base64'));
-        for (let i=0;i<base.length;i++) display.d[i]=underlay[i]^base[i];
-        plans=compose(display,mode,layout,meta);
-        base.set(display.d);
-    }
-    const p=Object.assign({stripe:'#2B201C',stripeLight:palette.amber,beam:null,
-        pulse:[85,235,154,163,-53,-86],envelope:'#7F6997',core:'#FFF6C8'},palette,variant);
-    if (variant) {
-        display.d.set(base);
-        tintLayer(display.d,variant);
-        const head=mode==='sport'?36:44;
-        const top=Math.floor((head-13)/2), badge=(top*cv.w+223)*4;
-        display.fillRect(163,top,131,13,Array.from(display.d.subarray(badge,badge+4)));
-        label(display,themeFor(config).en,224,top+13,13,p.ink,'center');
-        stripes(display,p,head/2-4,0);
-        base.set(display.d);
-        // The preset plans are shared by every unit. Copy before changing live meter colors.
-        if (plans===preset.plans || plans===meta.factory.plans) plans=JSON.parse(JSON.stringify(plans));
-        for (const plan of plans) for (const meter of plan.bank||plan.pods||[])
-            for (const cell of meter.cells)
-                cell.color=cell.color===palette.green?p.green:cell.color===palette.amber?p.amber:p.crimson;
-    }
-    p.beamGlow=p.beam?p.beam+'38':'#51EC9F38';
-    p.beamCore=p.beam?p.beam+'CA':'#79FFBCCA';
-    p.halo=variant?p.green+'45':'#FFB34545';
-    return {plans,p,display,base};
-}
-function stripes(cv,p,top,shift) {
+function stripes(cv,p,top,shift,width=126) {
     for (let j=0;j<8;j++) {
-        cv.fillRect(12,top+j,126,1,p.stripe);
-        for (let x=-12;x<126;x+=13) {
+        cv.fillRect(12,top+j,width,1,p.stripe);
+        for (let x=-12;x<width;x+=13) {
             const left=x+(13-(shift+j)%13)%13;
-            const a=Math.max(0,left),b=Math.min(126,left+6);
+            const a=Math.max(0,left),b=Math.min(width,left+6);
             if (b>a) cv.fillRect(12+a,top+j,b-a,1,p.stripeLight);
         }
     }
 }
 
 function ambient(cv,plans,p,ms,sport) {
-    stripes(cv,p,sport?14:18,Math.floor(ms/45)%13);
+    stripes(cv,p,sport?14:18,Math.floor(ms/45)%13,48);
     for (const plan of plans) {
         if (plan.scan) {
-            const {x,y,w,h}=plan.scan;
+            const {x,y,h}=plan.scan,w=Math.round(plan.scan.w*.27);
             const row=Math.round(y-h/2+5+(ms%5200)/5200*(h-10));
-            cv.fillRect(x-w/2+2,row-3,w-4,3,p.beamGlow);
-            cv.fillRect(x-w/2+2,row,w-4,2,p.beamCore);
+            cv.fillRect(x-w/2+2,row-1,w-4,1,p.beamGlow);
+            cv.fillRect(x-w/2+2,row,w-4,1,p.beamCore);
         }
         if (plan.radar) {
             const {x,y,edge}=plan.radar,t=(1+Math.cos(ms*Math.PI/1150))/2;
@@ -282,7 +263,7 @@ function target(cv,g,data,total,anim,draw,p) {
 }
 function render(cv,data,config,draw,mode,skin) {
     const key=JSON.stringify(config), slot=config.theme+mode;
-    if (!scenes[slot] || scenes[slot].key!==key) scenes[slot]=Object.assign(build(cv,mode,config),{key});
+    if (!scenes[slot] || scenes[slot].key!==key) scenes[slot]=Object.assign(heroScene.build(cv,config.theme,mode,config.modes[mode],compose),{key});
     const scene=scenes[slot],{plans,p,display}=scene;
     const total=data.valid&&Number.isFinite(data.gLat)&&Number.isFinite(data.gLong)?Math.hypot(data.gLat,data.gLong):NaN;
     const sample=k=>k==='gTotal'?total:data.valid?data[k]:null;
@@ -290,7 +271,7 @@ function render(cv,data,config,draw,mode,skin) {
     const digits=[];
     function reading(q) {
         const m=q.m,v=sample(m.key),t=style.tintFor(m.key,v,config,skin);
-        digits.push([fmt(v,m.decimals),q,t===skin.text?p.ink:t,'right']);
+        digits.push([fmt(v,m.decimals),q,t===skin.text?p.ink:t,q.align||'right']);
     }
     plans.forEach(plan=>{
         if (plan.bank) plan.bank.forEach(reading);
@@ -334,6 +315,7 @@ function render(cv,data,config,draw,mode,skin) {
 }
 function release() {
     scenes = {};
+    releaseFont('mecha-label');
 }
 
 module.exports={release,render,viewport,compose,tintLayer};

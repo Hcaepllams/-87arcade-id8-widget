@@ -368,24 +368,16 @@ for (const mode of ['road', 'sport']) {
     layout.columns = [tyreCard(), {type:'g'}, dataCard(metrics)];
     layout.primary = 1;
     render(cv, data, config);
-    // Measure the bright cyan chassis outline between the pods, excluding the wheels and reticles.
-    const tyreWindow = require('./cyber-render').viewport(mode, layout, 0);
-    const cx = Math.round(tyreWindow.x + tyreWindow.w / 2);
-    const cy = sport ? 306 : 356;
-    let left = cv.w, right = 0, top = cv.h, bottom = 0;
-    for (let y = cy - (sport ? 110 : 156); y <= cy + (sport ? 110 : 156); y++) {
-        for (let x = cx - (sport ? 48 : 69); x <= cx + (sport ? 48 : 69); x++) {
-            const i = (y * cv.w + x) * 4;
-            if (Math.abs(cv.d[i] - 108) > 32 || Math.abs(cv.d[i + 1] - 227) > 32 ||
-                Math.abs(cv.d[i + 2] - 243) > 32) continue;
-            left = Math.min(left, x); right = Math.max(right, x);
-            top = Math.min(top, y); bottom = Math.max(bottom, y);
-        }
+    // Check the approved sprite against the actual composited pixels, including dark glass.
+    const {w:bodyW,h:bodyH,d:body} = require('./hero-scene').hero('cyber',mode);
+    const {scan} = require('./cyber-render').compose(new Canvas(cv.w,cv.h),mode,layout,{},'cyber').plans[0];
+    assert.strictEqual(bodyH, sport ? 246 : 322);
+    for (let y=0; y<bodyH; y++) for (let x=0; x<bodyW; x++) {
+        const src=(y*bodyW+x)*4;
+        if (body[src+3]!==255) continue;
+        const dest=((scan.y-Math.floor(bodyH/2)+y)*cv.w+scan.x-Math.floor(bodyW/2)+x)*4;
+        assert(cv.d[dest]===body[src] && cv.d[dest+1]===body[src+1] && cv.d[dest+2]===body[src+2]);
     }
-    const bodyW = right - left + 1, bodyH = bottom - top + 1;
-    assert(bodyW >= (sport ? 86 : 126) && bodyW <= (sport ? 94 : 138));
-    assert(bodyH >= (sport ? 195 : 280) && bodyH <= (sport ? 215 : 305));
-    assert(bodyH / bodyW > 2.20 && bodyH / bodyW < 2.30);
     const steady = cv.d.slice(), readings = liveText.slice();
     const header = pixels => Buffer.from(pixels.subarray(0, (sport ? 40 : 48) * cv.w * 4));
     assert(!readings.some(([s]) => s === '2850') && readings.some(([s]) => s === '0.26g'));

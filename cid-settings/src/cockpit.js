@@ -207,8 +207,8 @@ class Cockpit {
         const options = THEMES.map(item => ['theme:' + item.id, item.zh, () => {
             if (item !== skin) return menu.setTheme(item.id);
         }, item === skin]);
-        this.segments(options.slice(0, 6), x, 148, w, 48);
-        this.segments(options.slice(6), x, 198, w, 48);
+        this.segments(options.slice(0, 7), x, 148, w, 48);
+        this.segments(options.slice(7), x, 198, w, 48);
         this.surface(x, 249, half, 64, 14, quiet);
         this.text('点火扫表', x + 23, 289, 24);
         this.text(ignitionSweep ? '开' : '关', x + half - 108, 289, 21, C.sub, 'right');

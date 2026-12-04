@@ -25,12 +25,4 @@ const frameSkin = {id:'frame', text:'#F4FAFF', low:'#83CEFF', warn:'#FFBC55', ho
 const aeroSkin = {id: 'aerogp', label: '#7cdfff', unit: '#ffc436', text: '#F2F8FF', low: '#48b8ff',
         warn: '#ffb800', hot: '#ff2e4c', cold: '#48b8ff', missing: '#788fa3', body: '#249dc6',
         top: '#040a18ea', bottom: '#020610f4', edge: '#00b8ff66', inner: '#00d4ff', outer: '#ffc436', tick: '#7cdfff'};
-function applyFactoryPixels(dest, factory) {
-    const runs = require('zlib').inflateSync(Buffer.from(factory.pixels, 'base64'));
-    for (let i = 0; i < runs.length;) {
-        const offset = runs.readUInt32LE(i), end = i + 8 + runs.readUInt32LE(i + 4);
-        dest.set(runs.subarray(i + 8, end), offset);
-        i = end;
-    }
-}
-module.exports = {applyFactoryPixels, themeFor, unitPalettes, frameSkin, aeroSkin};
+module.exports = {themeFor, unitPalettes, frameSkin, aeroSkin};

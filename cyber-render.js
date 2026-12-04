@@ -1,14 +1,13 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const zlib = require('zlib');
+const {releaseFont} = require('./font-draw');
+const heroScene = require('./hero-scene');
 const style = require('./cluster-draw');
 const {catalog, capacity} = require('./settings');
 const {number, label, labelWidth} = require('./cyber-font');
 
 const catalogByKey = new Map(catalog.map(m => [m.key, m]));
 const wheels = ['FL', 'FR', 'RL', 'RR'];
-let glass = {}, scenes = {};
+let scenes = {};
 const cyan = '#79eaff', pink = '#ffa3c9', light = '#d7fbff';
 const quiet = '#aac3d7', redline = '#ff1e6e';
 const plate = '#081222bc';
@@ -46,18 +45,6 @@ function windowRect({x, y, w, h}) {
 
 function viewport(mode, layout, index) {
     return windowRect(sections(mode, layout)[index]);
-}
-
-function background(mode, theme) {
-    const base = './assets/themes/cyber-', key = (theme === 'cyber_tunnel' ? 'tunnel-' : '') + mode;
-    if (!glass[key]) {
-        const file = base + key + '-bg';
-        const meta = require(file + '.json');
-        const bay = meta.tyreBay || require(base + mode + '-bg.json').tyreBay;
-        glass[key] = {file: path.join(__dirname, file + '.rgba.z'),
-            bay: {w: bay.w, h: bay.h, scale: bay.scale, d: zlib.inflateSync(Buffer.from(bay.rgba, 'base64'))}};
-    }
-    return glass[key];
 }
 
 function ribbon(cv, x, y, w, count, h) {
@@ -126,19 +113,18 @@ function bladeBank(cv, r, card, cap, sport) {
     return plans;
 }
 
-function tyreBay(cv, r, card, sport, bay) {
+function tyreBay(cv, r, card, sport, car) {
     sectionTitle(cv, 'TYRE STATUS', r, sport, cyan);
     const x = Math.round(r.x + r.w / 2), y = Math.round(r.y + (r.h + 36) / 2);
-    cv.blit(bay, x - bay.w / 2, y - bay.h / 2);
-    const k = bay.scale, gap = sport ? 4 : 6;
-    const podWidth = Math.min((r.w - 148 * k) / 2 - gap - 2, sport ? 64 : 90);
+    cv.blit(car, x - Math.floor(car.w / 2), y - Math.floor(car.h / 2));
+    const podWidth = Math.min(Math.floor((r.w - car.w) / 2) - 7, sport ? 65 : 83);
     const stats = wheels.map((wheel, i) => {
-        const side = i % 2 ? 1 : -1, sy = y + (i < 2 ? -87 : 89) * k;
-        const points = [[56, -19], [60, -22], [70, -22], [74, -17], [74, 17], [70, 21], [56, 21]]
-            .map(([px, py]) => [x + side * px * k, sy + py * k]);
+        const side = i % 2 ? 1 : -1, sy = Math.round(y + (i < 2 ? -.29 : .30) * car.h);
+        const wx = x + side * (Math.ceil(car.w / 2) + 1), height = sport ? 9 : 12;
+        const points = [[wx, sy-height], [wx+3*side, sy-height+2],
+            [wx+3*side, sy+height-2], [wx, sy+height]];
         cv.convex(points, '#15283b');
-        cv.polyline(points.concat([points[0]]), 1, '#49748e');
-        const sx = x + side * (74 * k + gap + podWidth / 2);
+        const sx = x + side * (Math.floor(r.w / 2) - 2 - podWidth / 2);
         const left = sx - podWidth / 2, right = sx + podWidth / 2;
         const space = podWidth - 8, font = sport ? 10 : 12;
         const keys = [];
@@ -151,12 +137,12 @@ function tyreBay(cv, r, card, sport, bay) {
         label(cv, wheel, sx, top + 15, font, cyan, 'center');
         const readings = keys.map((m, j) => {
             const dy = top + 19 + (j + 1) * row;
-            label(cv, m.unit, right - 5, dy, sport ? 8 : 10, pink, 'right');
-            return {m, x: sx + space / 2, y: dy - (sport ? 11 : 14),
+            label(cv, m.unit, sx, dy, sport ? 8 : 10, pink, 'center');
+            return {m, x: sx, align: 'center', y: dy - (sport ? 11 : 14),
                 size: sport ? 24 : 40, limit: space};
         });
         const level = ribbon(cv, sx - space / 2, bottom - 3, space - 2, 8, sport ? 6 : 8);
-        return {points, readings, level, heat: keys[keys.length - 1]};
+        return {points, readings, level, heat: catalogByKey.get('tyre' + wheel)};
     });
     return stats;
 }
@@ -240,20 +226,17 @@ function gGraphics(cv, p, data, total, anim, draw) {
     }
 }
 
-function staticLayer(cv, mode, config, draw) {
-    const layer = new cv.constructor(cv.w, cv.h), sport = mode === 'sport';
-    const bg = background(mode, config.theme);
-    layer.d.set(zlib.inflateSync(fs.readFileSync(bg.file)));
-    draw.drawWordmark(layer, sport ? 68 : 82, 7, sport ? 66 : 79);
+function compose(layer, mode, layout, meta, theme) {
+    const cv = layer, sport = mode === 'sport', car = heroScene.hero(theme, mode);
+    require('./render').drawWordmark(layer, sport ? 68 : 82, 7, sport ? 66 : 79);
     label(layer, mode + ' // TELEMETRY', cv.w - (sport ? 24 : 32), sport ? 26 : 32,
         sport ? 12 : 15, cyan, 'right');
-    const layout = config.modes[mode], rects = sections(mode, layout);
+    const rects = sections(mode, layout);
     const plans = layout.columns.map((card, i) => {
         const r = rects[i];
         if (card.type === 'tyres') {
-            const bay = bg.bay;
             const x = Math.round(r.x + r.w / 2), y = Math.round(r.y + (r.h + 36) / 2);
-            return {tyres: tyreBay(layer, r, card, sport, bay), scan: {x, y, scale: bay.scale}};
+            return {tyres: tyreBay(layer, r, card, sport, car), scan: {x, y, w:car.w, h:car.h, scale:car.h / 300}};
         }
         if (card.type === 'g') return {radar: radar(layer, r, sport)};
         if (card.type === 'data') return {readings: bladeBank(layer, r, card, capacity(mode, layout, i), sport)};
@@ -270,10 +253,10 @@ function staticLayer(cv, mode, config, draw) {
             floor.push({left, right: radar.x - radar.podW / 2 - 4, top},
                 {left: radar.x + radar.podW / 2 + 4, right, top});
         } else {
-            floor.push({left, right, top: scan ? scan.y + 174 * bg.bay.scale : r.y + r.h + 2});
+            floor.push({left, right, top: scan ? scan.y + scan.h / 2 + 14 : r.y + r.h + 2});
         }
     });
-    return {base: layer.d.slice(), display: layer, plans, floor};
+    return {plans, floor};
 }
 
 function ambient(cv, scene, sport, ms) {
@@ -293,11 +276,10 @@ function ambient(cv, scene, sport, ms) {
         if (!plan.scan) continue;
         const {x, y, scale} = plan.scan;
         const phase = (ms % 5400) / 5400, row = y + (phase * 272 - 136) * scale;
-        const half = Math.round((40 + 10 * Math.sin(Math.PI * phase)) * scale);
+        const half = Math.round((17 + 4 * Math.sin(Math.PI * phase)) * scale);
         const gain = Math.min(1, phase * 14, (1 - phase) * 14);
-        for (let i = 0; i < 4; i++)
-            cv.fillRect(x - half, row - 4 + i, half * 2, 1, [52, 212, 238, gain * (8 + 11 * i)]);
-        cv.fillRect(x - half, row, half * 2, 2, [103, 241, 255, 170 * gain]);
+        cv.fillRect(x - half, row - 1, half * 2, 1, [52, 212, 238, gain * 36]);
+        cv.fillRect(x - half, row, half * 2, 1, [103, 241, 255, 170 * gain]);
     }
 
     const bottom = cv.h - 16, horizon = Math.min(...scene.floor.map(s => s.top));
@@ -308,7 +290,7 @@ function ambient(cv, scene, sport, ms) {
             // Only open floor within each column, clear of its lowest instrument.
             if (y < span.top) continue;
             const inset = (span.right - span.left) * .3 * (1 - depth);
-            const x = span.left + inset, width = Math.min(span.right - inset, cv.w - 180) - x;
+            const x = span.left + inset, width = Math.min(15, Math.min(span.right - inset, cv.w - 180) - x);
             if (width <= 0) continue;
             const gain = Math.min(1, (y - span.top) / 8, (bottom - y) / 9);
             cv.fillRect(x, y - 1, width, 3, [46, 178, 223, gain * 23]);
@@ -320,7 +302,7 @@ function ambient(cv, scene, sport, ms) {
 function render(cv, data, config, draw, mode, skin) {
     const signature = JSON.stringify(config) + '/' + cv.w + 'x' + cv.h;
     if (!scenes[mode] || scenes[mode].signature !== signature) {
-        scenes[mode] = Object.assign(staticLayer(cv, mode, config, draw), {signature});
+        scenes[mode] = Object.assign(heroScene.build(cv, config.theme, mode, config.modes[mode], compose), {signature});
     }
     const scene = scenes[mode], {base, display, plans} = scene;
     const sample = key => data.valid ? data[key] : null;
@@ -332,7 +314,7 @@ function render(cv, data, config, draw, mode, skin) {
     const metricValue = m => m.key === 'gTotal' ? total : sample(m.key);
     const metricDigits = (p, places) => {
         const v = metricValue(p.m);
-        push(fmt(v, p.m.decimals), p.x, p.y, p.size, style.tintFor(p.m.key, v, config, skin), p.limit, 'right', places);
+        push(fmt(v, p.m.decimals), p.x, p.y, p.size, style.tintFor(p.m.key, v, config, skin), p.limit, p.align || 'right', places);
     };
     for (const plan of plans) {
         if (plan.readings) plan.readings.forEach(p => metricDigits(p, 3));
@@ -372,13 +354,12 @@ function render(cv, data, config, draw, mode, skin) {
         });
         if (plan.radar) gGraphics(cv, plan.radar, data, total, anim, draw);
         if (plan.tyres) plan.tyres.forEach(({points, level, readings, heat}, i) => {
-            const warning = readings.map(({m}) => style.tintFor(m.key, sample(m.key), config, skin));
-            const tint = [skin.hot, skin.warn, skin.low].find(c => warning.includes(c)) ||
-                (warning.includes(skin.text) ? cyan : skin.missing);
+            const heatTint = style.tintFor(heat.key, sample(heat.key), config, skin);
+            const live = style.fraction(sample(heat.key), 0, 100);
+            const tint = heatTint === skin.text ? ramp[Math.round(live * (ramp.length - 1))] : heatTint;
             const intensity = anim ? anim.wheels[i] * (1 - anim.settle) + anim.settle : 1;
             cv.convex(points, style.opacity(anim && anim.peak ? redline : tint, .70 * intensity));
             cv.line(...points[0], ...points[1], 1.3, style.opacity(light, intensity));
-            const live = style.fraction(sample(heat.key), 0, heat.kind === 'temp' ? 100 : 4);
             lightRibbon(cv, level, anim ? intensity * (1 - anim.settle) + (live || 0) * anim.settle : live,
                 anim && anim.peak, !anim ? tint : null);
         });
@@ -393,8 +374,8 @@ function render(cv, data, config, draw, mode, skin) {
 }
 
 function release() {
-    glass = {};
     scenes = {};
+    releaseFont('cyber-label');
 }
 
-module.exports = {release, render, viewport};
+module.exports = {release, render, viewport, compose};

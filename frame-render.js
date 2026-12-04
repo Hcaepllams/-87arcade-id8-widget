@@ -1,5 +1,6 @@
 'use strict';
-const fs=require('fs'), path=require('path'), zlib=require('zlib');
+const {releaseFont} = require('./font-draw');
+const heroScene=require('./hero-scene');
 const {catalog,capacity}=require('./settings');
 const {motion,sweepLevel,fraction,tintFor,opacity}=require('./cluster-draw');
 const {number,label}=require('./frame-font');
@@ -57,22 +58,22 @@ function tyres(cv,r,card,car,p,sport) {
     cv.line(x,y-car.h/2-20,x,y+car.h/2+20,1,p[0]);
     for(let j=-3;j<=3;j++) cv.line(x-4,y+j*car.h/6,x+4,y+j*car.h/6,1,p[1]);
     cv.blit(car,x-Math.floor(car.w/2),y-Math.floor(car.h/2));
-    const w=Math.min(sport?75:96,Math.floor((r.w-car.w)/2)-8), row=sport?32:41;
+    const w=Math.min(sport?75:96,Math.floor((r.w-car.w)/2)-4), row=sport?32:41;
     const pods=['FL','FR','RL','RR'].map((id,i)=>{
         const side=i%2?1:-1,cy=Math.round(y+(i<2?-.29:.29)*car.h);
         const keys=[];
         if(card.pressure) keys.push(metrics.get('pressure'+id));
         if(card.temperature) keys.push(metrics.get('tyre'+id));
         const h=26+row*keys.length, top=Math.round(cy-h/2);
-        const left=x+side*(Math.ceil(car.w/2)+7)-(side<0?w:0);
+        const left=side<0?r.x+2:r.x+r.w-2-w, center=left+w/2;
         bracket(cv,left,top,w,h,p);
-        label(cv,id,left+6,top+14,10,p[1]);
+        label(cv,id,center,top+14,10,p[1],'center');
         const readings=keys.map((m,j)=>{
             const bottom=top+17+(j+1)*row;
-            label(cv,m.unit,left+w-6,bottom,8,p[1],'right');
-            return {m,x:left+w-6,y:bottom-11,size:sport?17:25,limit:w-12};
+            label(cv,m.unit,center,bottom,8,p[1],'center');
+            return {m,x:center,align:'center',y:bottom-11,size:sport?17:25,limit:w-12};
         });
-        return {readings,heat:'tyre'+id,bar:[left+5,top+h-5,w-10],wheel:[x+side*(car.w/2-3)-2,cy-10,4,20]};
+        return {readings,heat:'tyre'+id,bar:[left+5,top+h-5,w-10],wheel:[side<0?left+w-3:left,cy-10,3,20]};
     });
     return {pods,scan:{x,y,w:car.w,h:car.h}};
 }
@@ -112,10 +113,10 @@ function attitude(cv,r,p,sport) {
     label(cv,'TOTAL G',x,top+15,10,p[1],'center');
     return {x,y,rad,directions,total:{x,y:top+h-8,size:sport?32:43,limit:w-20}};
 }
-function compose(cv,mode,layout,meta) {
-    const p=meta.palette,car=Object.assign({},meta.chassis,{d:zlib.inflateSync(Buffer.from(meta.chassis.rgba,'base64'))});
+function compose(cv,mode,layout,meta,theme) {
+    const p=meta.palette,car=heroScene.hero(theme,mode);
     const rects=sections(mode,layout),sport=mode==='sport';
-    return layout.columns.map((card,i)=>{
+    const plans=layout.columns.map((card,i)=>{
         const r=rects[i];
         cv.fillRect(r.x,r.y-(sport?16:20),sport?88:110,sport?21:25,'#090A10C7');
         label(cv,{tyres:'CHASSIS',g:'ATTITUDE',data:'CORE BUS',carplay:'CARPLAY'}[card.type],
@@ -129,24 +130,14 @@ function compose(cv,mode,layout,meta) {
         label(cv,'MAP WAITING',hole.x+hole.w/2,hole.y+hole.h/2,14,p[1],'center');
         return {hole};
     });
-}
-function build(cv,mode,config,key) {
-    const stem='./assets/themes/'+config.theme.replace('_','-')+'-'+mode+'-bg';
-    const meta=require(stem+'.json'),base=zlib.inflateSync(fs.readFileSync(path.join(__dirname,stem+'.rgba.z')));
-    const layout=config.modes[mode],display=new cv.constructor(cv.w,cv.h);
-    const patch=meta.underlay;
-    display.d.set(base);
-    display.copyRows({w:patch.w,h:patch.h,d:zlib.inflateSync(Buffer.from(patch.rgba,'base64'))},patch.x,patch.y);
-    const plans=compose(display,mode,layout,meta);
-    base.set(display.d);
-    return {key,base,display,plans,p:meta.palette};
+    return {plans,p};
 }
 function heading(cv,p,ms,sport) {
-    const y=sport?18:22, left=cv.w/2-100,shift=Math.floor(ms/130)%40;
-    cv.fillRect(left,y,200,8,'#101B26');
+    const y=sport?18:22, left=cv.w/2-30,shift=Math.floor(ms/130)%40;
+    cv.fillRect(left,y,60,8,'#101B26');
     for(let i=-5;i<5;i++) for(let j=0;j<4;j++){
-        const x=100+i*40+j*10+shift;
-        if(x>=0&&x<200) cv.fillRect(left+x,y,1,j?3:7,j?p[0]:p[1]);
+        const x=30+i*40+j*10+shift;
+        if(x>=0&&x<60) cv.fillRect(left+x,y,1,j?3:7,j?p[0]:p[1]);
     }
 }
 function signature(cv,g,p,theme,ms) {
@@ -166,14 +157,15 @@ function signature(cv,g,p,theme,ms) {
 }
 function render(cv,data,config,draw,mode,skin) {
     const key=JSON.stringify(config);
-    if(!scenes[mode]||scenes[mode].key!==key) scenes[mode]=build(cv,mode,config,key);
+    if(!scenes[mode]||scenes[mode].key!==key) scenes[mode]=Object.assign(
+        heroScene.build(cv,config.theme,mode,config.modes[mode],compose), {key});
     const {display,base,plans,p}=scenes[mode], scene=scenes[mode];
     const anim=data.intro<1?motion(data.intro):null,ms=Number.isFinite(data.ambientMs)&&!anim?data.ambientMs:null;
     const total=data.valid&&Number.isFinite(data.gLat)&&Number.isFinite(data.gLong)?Math.hypot(data.gLat,data.gLong):null;
     const value=k=>k==='gTotal'?total:data.valid?data[k]:null;
     const digits=[];
     function digit(q,v,n,c,align,suffix='') {digits.push([(Number.isFinite(v)?v.toFixed(n):'--')+suffix,q,c,align]);}
-    function reading(q) {const v=value(q.m.key);digit(q,v,q.m.decimals,tintFor(q.m.key,v,config,skin),'right');}
+    function reading(q) {const v=value(q.m.key);digit(q,v,q.m.decimals,tintFor(q.m.key,v,config,skin),q.align||'right');}
     for(const plan of plans) {
         if(plan.bank) plan.bank.forEach(reading);
         if(plan.pods) plan.pods.forEach(pod=>pod.readings.forEach(reading));
@@ -209,12 +201,13 @@ function render(cv,data,config,draw,mode,skin) {
             plan.pods.forEach(({heat,wheel,bar},i)=>{
                 const live=fraction(value(heat),0,100)||0;
                 const level=anim?anim.wheels[i]*(1-anim.settle)+live*anim.settle:live;
-                cv.fillRect(...wheel,opacity(p[0],level));
+                const tint=tintFor(heat,value(heat),config,skin);
+                cv.fillRect(...wheel,opacity(tint===skin.text?p[0]:tint, .5+.5*level));
                 for(let n=0;n<Math.round(level*10);n++) for(const dy of [0,2])
                     cv.fillRect(bar[0]+n*bar[2]/10,bar[1]+dy,Math.max(1,bar[2]/10-2),1,p[1]);
             });
             if(ms!==null) {
-                const {x,y,w,h}=plan.scan, row=Math.floor(y-h/2+3+(ms%6800)/6800*(h-7));
+                const {x,y,h}=plan.scan, w=Math.round(plan.scan.w*.28), row=Math.floor(y-h/2+3+(ms%6800)/6800*(h-7));
                 cv.fillRect(x-w/2+2,row,w-4,2,opacity(p[0],.55));
                 cv.fillRect(x-w/2+2,row+1,w-4,1,p[0]);
             }
@@ -228,7 +221,7 @@ function render(cv,data,config,draw,mode,skin) {
                     const a=anim.orbit*Math.PI*2, reach=anim.rise*(rad-9);
                     u=(x+Math.sin(a)*reach)*(1-anim.settle)+u*anim.settle;
                     v=(y-Math.cos(a)*reach)*(1-anim.settle)+v*anim.settle;
-                    for(const side of [0,180]) arc(cv,x,y,rad-3,side-58,side-58+116*anim.rise,1.5,opacity(p[1],1-anim.settle));
+                    if(anim.settle<.97) for(const side of [0,180]) arc(cv,x,y,rad-3,side-58,side-58+116*anim.rise,1.5,opacity(p[1],1-anim.settle));
                 }
                 cv.convex([[u,v-7],[u+8,v+5],[u-8,v+5]],p[0]);
                 cv.polyline([[u-8,v+5],[u,v-7],[u+8,v+5]],2,'#F4FAFF');
@@ -243,6 +236,7 @@ function render(cv,data,config,draw,mode,skin) {
 }
 function release() {
     scenes = {};
+    releaseFont('frame-label');
 }
 
-module.exports={release,render,chassisDatum,viewport};
+module.exports={release,render,chassisDatum,viewport,compose};

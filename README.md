@@ -26,7 +26,7 @@ ROAD（1040 × 608，5 fps）和 SPORT（840 × 528，10 fps）可分别设置 1
 
 ## 中控设置
 
-`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.4`。仪表组件 `arcade-dashboard 0.2.5` 提供 13 款主题，其中一款用于屏幕标定。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
+`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.5`。仪表组件 `arcade-dashboard 0.2.6` 提供 13 款主题，其中一款用于屏幕标定。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
 
 ## 当前架构
 
@@ -67,7 +67,13 @@ node vehicle-layout.test.js
 
 渲染测试默认查找相邻的 `simulator/profiles.js`，也可用 `SIMULATOR_DIR` 指定模拟器目录。缺少模拟器时使用合成驾驶数据。私有接口文件缺失时，仅跳过依赖这些文件的校验。
 
+## Store 发布
+
+Store 从 [catalog Release](https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/catalog/catalog.json) 读取目录，安装包作为对应版本 Release 的附件提供。目录源码见 `store/catalog.json`。构建和离线校验使用完整发布工作区，把 `ARCADE_RELEASE_WORKSPACE` 指向该工作区根目录。
+
 ## 更新记录
+
+- **2026-12-04 · v0.2.6**　仪表更新至 `arcade-dashboard 0.2.6`，改进多套主题的背景和车辆图层。中控设置更新至 `arcade_settings 0.2.5`，使用正式主题名称，采用 7+6 两行网格并重烘 435 字字图集。
 
 - **2026-12-03 · v0.2.5**：仪表更新至 `arcade-dashboard 0.2.5`（13 款主题，含屏幕标定），中控设置更新至 `arcade_settings 0.2.4`；新增 Touge、Bayshore 与 JDM 主题绘制及离线资源，设置应用加入 CJK 字体图集。实车标定尺寸为 ROAD `1040 × 608`、SPORT `840 × 528`，全部主题使用 `1376 × 626` 无缝背景。
 
