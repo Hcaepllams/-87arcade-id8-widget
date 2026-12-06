@@ -111,6 +111,7 @@ function skin(style) {
         return {key,base:layer.d,plan,token:{}};
     }
     function render(cv,data,config,draw,mode,palette) {
+        if(id==='touge') palette=Object.assign({},palette,{text:style.paper});
         const layout=config.modes[mode],key=JSON.stringify([layout.primary,layout.columns]);
         if(!scenes[mode]||scenes[mode].key!==key) scenes[mode]=build(cv,mode,config,key);
         const scene=scenes[mode], prev=last.get(cv), initial=!prev||prev.token!==scene.token;
@@ -133,8 +134,7 @@ function skin(style) {
         }
         function reading(q) {
             const m=metrics.get(q.key), v=value(q.key);
-            const color=id==='touge'&&Number.isFinite(v)?style.paper:tintFor(q.key,v,config,palette);
-            digits(q,v,m.decimals,color);
+            digits(q,v,m.decimals,tintFor(q.key,v,config,palette));
         }
         const mid=scene.plan.mid;
         if(id==='touge') restore({x:28,y:Math.floor(mid)-10,w:46,h:21});

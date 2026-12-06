@@ -277,10 +277,12 @@ function run(directory, target) {
     let ignition = createIgnitionDetector();
     const theme = config => config && config.theme || 'stock';
     const probe = plugin.createDiagProbe && plugin.createDiagProbe(data, signals, log);
+    const ambientLight = plugin.createAmbientLight && plugin.createAmbientLight(signals, log);
     process.on('message', message => {
         if (message.type === 'widget-settings') {
             const changed = theme(settings) !== theme(message.config);
             settings = message.config;
+            if (ambientLight) ambientLight.update(settings);
             if (changed && backdrop) dropBackdrop(backdrop.ref);
             if (changed && plugin.activate) plugin.activate(settings);
             if (!introStarted) startFirstSweep();
@@ -639,6 +641,10 @@ function run(directory, target) {
     process.on('SIGTERM', () => stop(0));
     process.on('SIGINT', () => stop(0));
     start().catch(e => { console.error(e.stack); stop(1); });
+    if (ambientLight) {
+        subscriptions.push(ambientLight);
+        setImmediate(() => ambientLight.start());
+    }
 
 }
 

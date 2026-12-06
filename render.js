@@ -8,9 +8,9 @@ const { thresholdCatalog } = require('./settings');
 const { GHistory } = require('./g-history');
 const { text, textWidth } = require('./font-draw');
 // Keep the navigation clearance transparent in both placements.
-const {themeFor} = require('./themes');
+const {themeFor, isOem} = require('./themes');
 function frameTop(config, mode) {
-    return themeFor(config).family ? 0 : mode === 'sport' ? 72 : 94;
+    return isOem(themeFor(config)) ? (mode === 'sport' ? 72 : 94) : 0;
 }
 const logo = require('./assets/logo.json');
 const wordmark = { x: 35, y: 252, width: 425, height: 178 };
@@ -299,8 +299,9 @@ function createPreviewData() {
     return data => history.sample(data.gLat, data.gLong, data.valid);
 }
 function backdropSpec(config) {
-    const family = themeFor(config).family;
-    if (!family) return null;
+    const theme = themeFor(config);
+    if (isOem(theme)) return null;
+    const {family} = theme;
     return family === 'calibrate' ? {x:0,y:0,w:2240,h:896,iw:1120,ih:448}
         : {x:392,y:166,w:1376,h:626,iw:688,ih:313};
 }

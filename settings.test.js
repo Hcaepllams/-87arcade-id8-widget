@@ -9,12 +9,14 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     const initial = schema.defaults(); schema.validate(initial);
     assert.equal(initial.version, 2);
     assert.strictEqual(initial.obdCoexistence, false);
+    assert.strictEqual(initial.ambientLightSync, false);
     const oldV2 = schema.copy(initial);
     delete oldV2.obdIntervalMs;
     delete oldV2.obdCoexistence;
     delete oldV2.theme;
     delete oldV2.ignitionSweep;
-    assert.deepStrictEqual(schema.THEMES.map(theme => theme.id), ['stock', 'cyber', 'cyber_tunnel', 'mecha', 'mecha_02', 'mecha_00', 'frame_78', 'frame_zero', 'frame_uni', 'aerogp', 'touge', 'bayshore', 'calibrate']);
+    delete oldV2.ambientLightSync;
+    assert.deepStrictEqual(schema.THEMES.map(theme => theme.id), ['stock', 'stock_gold', 'cyber', 'cyber_tunnel', 'mecha', 'mecha_02', 'mecha_00', 'frame_78', 'frame_zero', 'frame_uni', 'aerogp', 'touge', 'bayshore', 'calibrate']);
     assert.throws(() => schema.validate(Object.assign({}, initial, {theme: 'unknown'})), /仪表皮肤/);
     assert.throws(() => schema.validate(Object.assign({}, initial, {ignitionSweep: 0})), /点火扫表/);
     assert.deepStrictEqual(schema.validate(oldV2), initial);
@@ -25,11 +27,32 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     assert.equal(schema.thresholdCatalog.length, 13);
     for (const m of schema.catalog) assert(m.thresholdKey === null || schema.thresholdCatalog.some(t => t.key === m.thresholdKey && t.kind === m.kind));
     for (const t of schema.thresholdCatalog) assert(t.min <= t.default.low && t.default.low < t.default.high && t.default.high <= t.max && t.bigStep > t.smallStep);
+    assert.deepStrictEqual(initial.thresholds, {
+        oil: {low:70, high:125}, coolant: {low:60, high:112}, gearbox: {low:55, high:120},
+        iat: {low:5, high:55}, tyreTemp: {low:20, high:85}, tyrePressure: {low:2.1, high:2.9},
+        oilPressure: {low:1.2, high:6.5}, boost: {low:-0.6, high:1.8}
+    });
+    const thresholdFile = path.join(dir, 'legacy-thresholds.json');
+    const custom = {oil: {low:72, high:123}, coolant: {low:63, high:110}};
+    const legacyThresholds = Object.assign({}, oldV2, {thresholds: custom});
+    delete legacyThresholds.thresholdDefaults;
+    fs.writeFileSync(thresholdFile, JSON.stringify(legacyThresholds));
+    const thresholdStore = createStore(thresholdFile, schema), seeded = thresholdStore.get();
+    assert.deepStrictEqual(seeded.thresholds, Object.assign({}, initial.thresholds, custom));
+    thresholdStore.save(seeded);
+    delete seeded.thresholds.boost;
+    thresholdStore.save(seeded);
+    assert.deepStrictEqual(createStore(thresholdFile, schema).get().thresholds, seeded.thresholds);
+    seeded.thresholds = custom;
+    thresholdStore.save(seeded);
+    assert.deepStrictEqual(createStore(thresholdFile, schema).get().thresholds, custom);
     assert.deepStrictEqual(initial.modes.sport.columns[2].metrics, ['oil','coolant','gearbox','iat','oilPressure','fuelRail','boost']);
     const legacy = schema.copy(initial);
     legacy.version = 1;
+    delete legacy.thresholdDefaults;
     delete legacy.obdIntervalMs;
     delete legacy.obdCoexistence;
+    delete legacy.ambientLightSync;
     legacy.modes.sport.columns[2].metrics = ['oil', 'coolant', 'boost'];
     legacy.modes.road.columns[1] = {type:'tyres', pressure:false, temperature:false};
     legacy.thresholds = {oil:{cold:72,hot:120}, pressureRR:{cold:2.6,hot:3.2}, pressureFR:{cold:2,hot:3}, tyreRR:{cold:25,hot:90}};
@@ -39,6 +62,13 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
     assert.equal(migrated.version, 2);
     assert.strictEqual(migrated.obdCoexistence, false);
     for (const previous of [legacy, oldV2]) {
+        for (const normalize of [schema.migrate, schema.validate]) {
+            assert.strictEqual(normalize(previous).ambientLightSync, false);
+            assert.strictEqual(normalize(Object.assign({}, previous, {ambientLightSync: true})).ambientLightSync, true);
+            for (const invalid of ['false', 0, null, undefined]) {
+                assert.throws(() => normalize(Object.assign({}, previous, {ambientLightSync: invalid})), /氛围灯联动设置必须为布尔值/);
+            }
+        }
         for (const enabled of [true, false]) {
             const old = Object.assign({}, previous, {obdCoexistence: enabled});
             for (const normalize of [schema.migrate, schema.validate]) {
@@ -167,6 +197,12 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
         assert.deepStrictEqual(saved,config);assert.equal(updates.length,1);assert.deepStrictEqual(updates[0],saved);
         const fromProcess=JSON.parse(cp.execFileSync(process.execPath,['-e',"const s=require(process.argv[1]);const p=require(process.argv[2]);console.log(JSON.stringify(p.createStore(process.argv[3],s).get()))",path.resolve(__dirname,'settings.js'),path.resolve(__dirname,'framework/widgets/preferences.js'),file],{encoding:'utf8'}));
         assert.deepStrictEqual(fromProcess,saved,'a separate process reloads both mode layouts and thresholds');
+        const liveMenu = new Menu(saved, send);
+        for (const enabled of [true, false]) {
+            await liveMenu.toggleAmbientLightSync();
+            assert.strictEqual((await send()).ambientLightSync, enabled);
+            assert.strictEqual(createStore(file, schema).get().ambientLightSync, enabled);
+        }
         const collapsed=schema.copy(saved);schema.resize(collapsed.modes.road,1);await send(collapsed);
         const reopened=createStore(file,schema).get();schema.resize(reopened.modes.road,2);assert.deepStrictEqual(reopened.modes.road.columns,saved.modes.road.columns);await send(saved);
         const before=fs.readFileSync(file,'utf8'), events=updates.length;
@@ -199,6 +235,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = p
         await menu.rows().find(r=>r.label==='右后胎温').run();
         assert(menu.config.modes.road.columns[1].metrics.includes('tyreRR'));
         menu.page='thresholds';await menu.rows().find(r=>r.label.startsWith('四轮胎压')).run();
+        await menu.rows()[1].run();assert.strictEqual(menu.config.thresholds.tyrePressure,undefined);
         await menu.rows()[1].run();assert.deepStrictEqual(menu.config.thresholds.tyrePressure,{low:2.1,high:2.9});
         await menu.rows().find(r=>r.label==='低压低于 · +0.1').run();assert.equal(menu.config.thresholds.tyrePressure.low,2.2);
         assert.equal(schema.color('oil',65,saved),'#64bde9');

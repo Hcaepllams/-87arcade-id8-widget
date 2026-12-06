@@ -26,7 +26,7 @@ ROAD（1040 × 608，5 fps）和 SPORT（840 × 528，10 fps）可分别设置 1
 
 ## 中控设置
 
-`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.5`。仪表组件 `arcade-dashboard 0.2.6` 提供 13 款主题，其中一款用于屏幕标定。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
+`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.7`。仪表组件 `arcade-dashboard 0.2.11` 提供 14 款主题，包括原厂黑金（`stock_gold`，OEM Black & Gold）和屏幕标定（`calibrate`）。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
 
 ## 当前架构
 
@@ -38,7 +38,7 @@ ROAD（1040 × 608，5 fps）和 SPORT（840 × 528，10 fps）可分别设置 1
 
 ## 构建与部署依赖
 
-依赖 [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) 的 cluster-render 与 [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) 的 Canvas/signals。车端还需要车辆已有的 SDK、原生模块和只读 SOME/IP 接口定义（包含 Lifecycle 的 Front 实例及诊断所需接口）。本仓库不分发这些车辆资源，也不是直接安装包。
+依赖 [idrive-apps](https://github.com/robertnisipeanu/idrive-apps) 的 cluster-render 与 [idrive7-apps](https://github.com/cauliflowermossgrape/idrive7-apps) 的 Canvas/signals。车端还需要车辆已有的 SDK、原生模块以及实际使用的 SOME/IP 接口定义（含车辆电源、诊断和实验性氛围灯同步）。本仓库不分发这些车辆资源，也不是直接安装包。
 
 离线字体图集由 `tools/bake-fonts.py` 生成，如需重新烘焙可传入本地 TTF 目录：`python3 tools/bake-fonts.py /path/to/fonts`。
 
@@ -50,7 +50,8 @@ ROAD（1040 × 608，5 fps）和 SPORT（840 × 528，10 fps）可分别设置 1
 
 ```sh
 node framework/widgets/check.js
-node settings.test.js
+node settings.test.js --no-socket
+node ambient-light.test.js
 node cid-settings/lifecycle.test.js
 node vehicle-data.test.js
 node g-history.test.js
@@ -65,13 +66,16 @@ node configured-render.test.js
 node vehicle-layout.test.js
 ```
 
-渲染测试默认查找相邻的 `simulator/profiles.js`，也可用 `SIMULATOR_DIR` 指定模拟器目录。缺少模拟器时使用合成驾驶数据。私有接口文件缺失时，仅跳过依赖这些文件的校验。
+渲染测试默认查找相邻的 `simulator/profiles.js`，也可用 `SIMULATOR_DIR` 指定模拟器目录。缺少模拟器时使用合成驾驶数据。在公开仓库中，氛围灯和诊断测试覆盖应用逻辑。指定完整的 `ARCADE_RELEASE_WORKSPACE` 后，还会核对 SOME/IP 报文格式和原车接口定义。
 
 ## Store 发布
 
 Store 从 [catalog Release](https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/catalog/catalog.json) 读取目录，安装包作为对应版本 Release 的附件提供。目录源码见 `store/catalog.json`。构建和离线校验使用完整发布工作区，把 `ARCADE_RELEASE_WORKSPACE` 指向该工作区根目录。
 
 ## 更新记录
+
+- **v0.2.7 至 v0.2.11** 增加实验性氛围灯同步。自定义主题可联动 G87 氛围灯色槽。原厂风格（`stock`）和原厂黑金（`stock_gold`）自动记忆并在切回时恢复同一份原车颜色。
+- **v0.2.11 / 中控设置 v0.2.7** 新增原厂黑金主题。默认启用八项核心指标的颜色阈值，可逐项关闭。调整 `touge` 和 `cyber` 的阈值颜色，提高提醒的辨识度。
 
 - **2026-12-04 · v0.2.6**　仪表更新至 `arcade-dashboard 0.2.6`，改进多套主题的背景和车辆图层。中控设置更新至 `arcade_settings 0.2.5`，使用正式主题名称，采用 7+6 两行网格并重烘 435 字字图集。
 

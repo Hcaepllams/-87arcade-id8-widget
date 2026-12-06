@@ -2,6 +2,7 @@
 // One schema shared by the native settings app, widget and offline workbench.
 const THEMES = [
     {id: 'stock', zh: '原厂风格', en: 'Stock', description: '冰蓝与绯红机械仪表'},
+    {id: 'stock_gold', family: 'stock', zh: '原厂黑金', en: 'Stock Black & Gold', description: '碳黑底色与香槟金原厂机械仪表'},
     {id: 'cyber', family: 'cyber', ambient: true, zh: '赛博夜城', en: 'Cyber City', description: '青色扫描纹与分段液晶'},
     {id: 'cyber_tunnel', family: 'cyber', zh: '赛博隧道', en: 'Cyber Tunnel', description: '静态隧道与分段液晶'},
     {id: 'mecha', family: 'mecha', ambient: true, zh: 'EVA 初号机', en: 'EVA-01', description: 'NERV 紫绿装甲与 MAGI 遥测'},
@@ -30,7 +31,7 @@ const catalog = [
     ['outside', 'temp', '车外温度', 'AMBIENT', '°C', 1, -30, 60, 'temp', 'outside'],
     ['oilPressure', 'pressure', '机油压力', 'OIL PRESS', 'bar', 1, 0, 10, 'pressure', 'oilPressure'],
     ['fuelRail', 'pressure', '高压油压', 'HPFP', 'bar', 0, 0, 350, 'pressure', 'fuelRail'],
-    ['boost', 'pressure', '涡轮增压', 'BOOST', 'bar', 2, -0.5, 3, 'pressure', 'boost'],
+    ['boost', 'pressure', '涡轮增压', 'BOOST', 'bar', 2, -0.8, 3, 'pressure', 'boost'],
     ['rpm', 'perf', '发动机转速', 'RPM', 'rpm', 0, 0, 7500, 'info', 'rpm'],
     ['speed', 'perf', '车速', 'SPEED', 'km/h', 0, 0, 300, 'info', null],
     ['power', 'perf', '实时功率', 'POWER', 'kW', 0, 0, 450, 'info', null],
@@ -67,7 +68,7 @@ const thresholdCatalog = [
     ['outside', '车外温度', '°C', 'temp', 3, 40, 1, 5, -30, 60],
     ['oilPressure', '机油压力', 'bar', 'pressure', 1.2, 6.5, 0.1, 0.5, 0, 10],
     ['fuelRail', '高压油压', 'bar', 'pressure', 40, 320, 5, 20, 0, 380],
-    ['boost', '涡轮增压', 'bar', 'pressure', -0.3, 1.8, 0.1, 0.5, -0.5, 3.5],
+    ['boost', '涡轮增压', 'bar', 'pressure', -0.6, 1.8, 0.1, 0.5, -0.8, 3.5],
     ['tyrePressure', '四轮胎压（共用）', 'bar', 'pressure', 2.1, 2.9, 0.1, 0.5, 0.5, 5],
     ['rpm', '发动机转速', 'rpm', 'info', 500, 6800, 100, 500, 0, 8000],
     ['battery', '12V 电量', '%', 'info', 50, 100, 5, 10, 0, 100],
@@ -81,11 +82,18 @@ const carplayMoveHint = '选择 CarPlay 会移到本栏，原栏恢复为数据�
 const copy = value => JSON.parse(JSON.stringify(value));
 const dataCard = keys => ({ type: 'data', metrics: keys.slice() });
 const tyreCard = () => ({ type: 'tyres', pressure: true, temperature: true });
+const thresholdDefaults = 2;
+const coreThresholds = ['oil', 'coolant', 'gearbox', 'iat', 'tyreTemp', 'tyrePressure', 'oilPressure', 'boost'];
+function defaultThresholds() {
+    const thresholds = {};
+    for (const key of coreThresholds) thresholds[key] = copy(thresholdCatalog.find(t => t.key === key).default);
+    return thresholds;
+}
 function defaults() {
-    return { version: 2, theme: 'stock', ignitionSweep: true, obdCoexistence: false, obdIntervalMs: OBD_INTERVAL.default, modes: {
+    return { version: 2, theme: 'stock', ignitionSweep: true, ambientLightSync: false, obdCoexistence: false, obdIntervalMs: OBD_INTERVAL.default, modes: {
         road: { primary: null, hidden: [], columns: [dataCard(['oil', 'coolant', 'gearbox', 'iat']), tyreCard(), dataCard(['oilPressure', 'fuelRail', 'boost'])] },
         sport: { primary: 1, hidden: [], columns: [tyreCard(), { type: 'g' }, dataCard(['oil', 'coolant', 'gearbox', 'iat', 'oilPressure', 'fuelRail', 'boost'])] }
-    }, thresholds: { oil: copy(thresholdCatalog[0].default), coolant: copy(thresholdCatalog[1].default) } };
+    }, thresholdDefaults, thresholds: defaultThresholds() };
 }
 function resize(layout, count) {
     const cards = layout.columns.concat(layout.hidden || []);
@@ -169,6 +177,8 @@ const obdModes = [
 const object = v => v && typeof v === 'object' && !Array.isArray(v);
 function migrate(raw) {
     if (!object(raw) || (raw.version !== 1 && raw.version !== 2)) return raw;
+    const ambientLightSync = Object.prototype.hasOwnProperty.call(raw, 'ambientLightSync') ? raw.ambientLightSync : false;
+    if (typeof ambientLightSync !== 'boolean') throw Error('氛围灯联动设置必须为布尔值');
     const obdCoexistence = Object.prototype.hasOwnProperty.call(raw, 'obdCoexistence') ? raw.obdCoexistence : false;
     if (typeof obdCoexistence !== 'boolean') throw Error('OBD 外设共存设置必须为布尔值');
     const hasMode = Object.prototype.hasOwnProperty.call(raw, 'obdMode');
@@ -180,11 +190,21 @@ function migrate(raw) {
     Object.assign(value, {
         theme: raw.theme === undefined ? 'stock' : raw.theme,
         ignitionSweep: raw.ignitionSweep === undefined ? true : raw.ignitionSweep,
+        ambientLightSync,
         obdCoexistence: hasMode ? raw.obdMode !== 'standard' : obdCoexistence, obdIntervalMs: interval
     });
     delete value.obdMode;
-    if (raw.version === 2) return value;
+    if (raw.version === 2) {
+        const limits = raw.thresholds;
+        if (raw.thresholdDefaults === undefined && object(limits) &&
+            Object.keys(limits).length === 2 && Object.keys(limits).includes('oil') && Object.keys(limits).includes('coolant')) {
+            value.thresholds = Object.assign(defaultThresholds(), limits);
+        }
+        value.thresholdDefaults = thresholdDefaults;
+        return value;
+    }
     value.version = 2;
+    value.thresholdDefaults = thresholdDefaults;
     if (object(value.thresholds)) {
         const limits = value.thresholds;
         // When corners differ, retain the first configured threshold in wheel order.
@@ -218,7 +238,9 @@ function validate(raw) {
     if (!object(value.modes) || !object(value.thresholds)) throw Error('设置格式不正确');
     if (!THEMES.some(theme => theme.id === value.theme)) throw Error('仪表皮肤无效');
     if (typeof value.ignitionSweep !== 'boolean') throw Error('点火扫表设置必须为布尔值');
-    const out = {version: 2, theme: value.theme, ignitionSweep: value.ignitionSweep, obdIntervalMs: value.obdIntervalMs, obdCoexistence: value.obdCoexistence, modes: {}, thresholds: {}};
+    if (typeof value.ambientLightSync !== 'boolean') throw Error('氛围灯联动设置必须为布尔值');
+    const out = {version: 2, theme: value.theme, ignitionSweep: value.ignitionSweep, ambientLightSync: value.ambientLightSync,
+        obdIntervalMs: value.obdIntervalMs, obdCoexistence: value.obdCoexistence, modes: {}, thresholdDefaults, thresholds: {}};
     function metrics(keys) {
         if (!Array.isArray(keys) || keys.length > catalog.length || new Set(keys).size !== keys.length || keys.some(key => !byKey.has(key))) throw Error('数据项目无效');
         return keys.slice();

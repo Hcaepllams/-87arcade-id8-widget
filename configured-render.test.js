@@ -7,13 +7,15 @@ const { text, textWidth } = require('./font-draw');
 const { defaults, geometry, capacity, dataCard, tyreCard, catalog, validate } = require('./settings');
 const { layouts, initial, sample } = require(require('path').join(process.env.SIMULATOR_DIR, 'profiles.js'));
 const { GHistory } = require('./g-history');
+const { skinFor, tintFor } = require('./cluster-draw');
 const labelAtlas = require('./assets/fonts/arcade-label.json');
 for (const face of labelAtlas.sizes) for (const ch of 'CARPLAYWAITING') assert(face.glyphs[ch.charCodeAt(0)]);
 let frames = 0;
-for (const mode of ['road', 'sport']) for (const count of [1, 2, 3]) {
+for (const theme of ['stock', 'stock_gold']) for (const mode of ['road', 'sport']) for (const count of [1, 2, 3]) {
     for (const primary of [null, ...Array.from({length: count}, (_, i) => i)]) {
         for (const type of ['data', 'tyres', 'g', 'carplay']) {
             const config = defaults(), layout = config.modes[mode];
+            config.theme = theme;
             layout.columns = Array.from({length: count}, (_, i) => type === 'tyres' ? tyreCard() :
                 type === 'g' || (type === 'carplay' && i === (primary === null ? count - 1 : primary)) ? {type} : dataCard(['oil', 'coolant', 'boost']));
             layout.primary = primary;
@@ -93,6 +95,7 @@ function trace(mode) {
         arc(...args) { ops.push(['arc', ...args]); super.arc(...args); }
         line(...args) { ops.push(['line', ...args]); super.line(...args); }
         roundRect(...args) { ops.push(['panel', ...args]); super.roundRect(...args); }
+        rampRect(...args) { ops.push(['ramp', ...args]); super.rampRect(...args); }
         fillRect(...args) { ops.push(['fill', ...args]); super.fillRect(...args); }
         blit(...args) { ops.push(['mark', ...args]); super.blit(...args); }
     }
@@ -202,7 +205,7 @@ for (const mode of ['road', 'sport']) {
     if (mode === 'road') {
         const tick = chart.ops.find(op => op[0] === 'fill' && op[5] === '#8da9c2');
         const bar = chart.ops.find(op => op[0] === 'panel' && op[6] === '#151922');
-        assert.equal(tick[1], Math.round(bar[1] + bar[3] * (0.5 / 3.5)), 'boost scale marks 0 bar');
+        assert.equal(tick[1], Math.round(bar[1] + bar[3] * (0.8 / 3.8)), 'boost scale marks 0 bar');
     }
     for (const stale of [false, true]) {
         render(chart.cv, Object.assign({}, data, {valid:false,stale}), validate(config));
@@ -286,6 +289,8 @@ for (const mode of ['road', 'sport']) {
         assert(arcs.every(op => op[5] === 0 && op[6] > 0 && op[6] < 360));
     }
     for (const count of [1, 3]) {
+        delete config.thresholds.tyreTemp;
+        delete config.thresholds.tyrePressure;
         layout.columns = Array.from({length:count}, () => tyreCard());
         layout.primary = count === 3 ? 1 : null;
         const tyre = trace(mode);
@@ -332,6 +337,22 @@ for (const mode of ['road', 'sport']) {
 }
 console.log('PASS: ROAD and SPORT sweep phases advance and converge byte-for-byte');
 
+for (const mode of ['road', 'sport']) {
+    const config = Object.assign(defaults(), {theme:'stock_gold'});
+    const {cv, ops} = trace(mode);
+    const data = Object.assign({}, initial, {mode, valid:true, oil:45, coolant:90, iat:58, oilPressure:0.9});
+    render(cv, data, config);
+    const skin = skinFor(config), sport = mode === 'sport';
+    assert(ops.some(op => op[0] === 'card' && op[5] === 10 &&
+        JSON.stringify(op[6]) === JSON.stringify([[0, '#0d0c09dc'], [1, '#050504e8']])));
+    assert(ops.some(op => op[0] === 'ramp' && op[6][1] === (sport ? '#ff2430' : '#e5b34c')));
+    assert(ops.some(op => op[0] === 'ramp' && op[6][0] === (sport ? '#b81822' : '#b88424')));
+    for (const tint of [skin.low, skin.warn, skin.hot]) {
+        assert(ops.some(op => op[0] === 'panel' && op[5] === 2 && op[6] === tint));
+    }
+    if (sport) assert.deepStrictEqual(ops.filter(op => op[0] === 'quad').slice(0, 3).map(op => op[2]),
+        ['#ffd27d', '#b8862b', '#ff1e2d']);
+}
 for (const {id} of require('./settings').THEMES) {
     const config = defaults(), mode = 'road', display = trace(mode);
     config.theme = id;
@@ -342,6 +363,29 @@ for (const {id} of require('./settings').THEMES) {
         assert(steady.equals(Buffer.from(display.cv.d)));
         continue;
     }
+    const skin = skinFor(config);
+    const explicitColors = {
+        stock: ['#ffffff', '#56b8ff', '#f0b05c', '#ff423d'],
+        stock_gold: ['#fff6e5', '#4db8ff', '#ffae2b', '#ff2b36'],
+        touge: ['#ffffff', '#6cc4ff', '#ffb800', '#ff2436'],
+        cyber: ['#d7fbff', '#3b9eff', '#ffc857', '#ff3b5c']
+    };
+    const expected = explicitColors[id === 'cyber_tunnel' ? 'cyber' : id] || [skin.text, skin.low, skin.warn, skin.hot];
+    assert.strictEqual(new Set(expected).size, 4);
+    const values = {coolant:91, oil:45, oilPressure:0.9, iat:58};
+    config.modes.road.columns = [dataCard(Object.keys(values))];
+    render(display.cv, Object.assign({mode, valid:true}, values), config);
+    const normal = id === 'mecha' ? require('./assets/themes/mecha-road-bg.json').palette.ink : expected[0];
+    Object.keys(values).forEach((key, i) => {
+        const formatted = values[key].toFixed(key === 'oilPressure' ? 1 : 0);
+        assert.strictEqual(tintFor(key, values[key], config, skin), expected[i], id + ' ' + key + ' tint');
+        if (id === 'aerogp' && i > 0) {
+            assert(display.ops.some(op => op[0] === 'fill' && op[3] === 2 && op[5] === expected[i]), key + ' alert');
+        } else {
+            const ink = id === 'aerogp' ? '#F1F6FF' : i === 0 ? normal : expected[i];
+            assert(display.liveText.some(([s, , , , tint]) => s === formatted && tint === ink), id + ' ' + key + ' pixels');
+        }
+    });
     config.modes.road.columns = [tyreCard(), {type:'g'}, dataCard(['oil', 'rpm', 'boost', 'speed', 'gearbox'])];
     const missing = {mode, valid: false};
     for (const intro of [0, .24, .48, .75, .99]) {
@@ -428,7 +472,7 @@ console.log('PASS: Cyber static header, steady digits, full peak telemetry bars,
 
 if (process.argv.includes('--review')) {
     const fs = require('fs'), path = require('path');
-    const out = path.resolve(__dirname, '../../.impeccable/review');
+    const out = path.resolve(__dirname, './.impeccable/review');
     if (!fs.existsSync(out)) fs.mkdirSync(out);
     for (const [name, config, intro] of [
         ['road', defaults()], ['sport', defaults()], ['road-20metrics', fullConfig('road', 20)],

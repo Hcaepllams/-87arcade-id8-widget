@@ -4,6 +4,7 @@ const byId = new Map(THEMES.map(theme => [theme.id, theme]));
 function themeFor(config) {
     return byId.get(config && config.theme) || THEMES[0];
 }
+const isOem = theme => theme.id === 'stock' || theme.id === 'stock_gold';
 // RGB cube corners in the order red, green, blue, yellow, magenta, cyan.
 // Interpolating between adjacent corners preserves steel texture and antialiased edges.
 const unitPalettes = {
@@ -25,4 +26,4 @@ const frameSkin = {id:'frame', text:'#F4FAFF', low:'#83CEFF', warn:'#FFBC55', ho
 const aeroSkin = {id: 'aerogp', label: '#7cdfff', unit: '#ffc436', text: '#F2F8FF', low: '#48b8ff',
         warn: '#ffb800', hot: '#ff2e4c', cold: '#48b8ff', missing: '#788fa3', body: '#249dc6',
         top: '#040a18ea', bottom: '#020610f4', edge: '#00b8ff66', inner: '#00d4ff', outer: '#ffc436', tick: '#7cdfff'};
-module.exports = {themeFor, unitPalettes, frameSkin, aeroSkin};
+module.exports = {themeFor, isOem, unitPalettes, frameSkin, aeroSkin};

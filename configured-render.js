@@ -3,7 +3,7 @@ const { catalog, geometry, capacity } = require('./settings');
 const style = require('./cluster-draw');
 const { text, textWidth } = require('./font-draw');
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
-const {themeFor, unitPalettes} = require('./themes');
+const {themeFor, isOem, unitPalettes} = require('./themes');
 const calibrate = require('./calibrate-render');
 const aero = require('./aerogp-render');
 const roadSkins = {touge: require('./touge-render'), bayshore: require('./bayshore-render')};
@@ -53,7 +53,7 @@ function dataCard(layer, card, r, cap, sport, skin) {
         const barWidth = wideTrack ? right - x : Math.min(numberRight - x, compactWidth);
         const barX = (wideTrack ? right : numberRight) - barWidth;
         const barY = Math.round(spread ? y + row * 0.70 : baseline + 3);
-        const barHeight = skin.id === 'aerogp' ? 7 : skin.id === 'stock' && !spread ? 3 : 5;
+        const barHeight = skin.id === 'aerogp' ? 7 : isOem(skin) && !spread ? 3 : 5;
         if (!spread && rows >= 5 && i % rows) layer.fillRect(x, Math.round(y), right - x, 1, '#ffffff14');
         style.track(layer, barX, barY, barWidth, barHeight, skin);
         if (m.key === 'boost') layer.fillRect(Math.round(barX - m.min / (m.max - m.min) * barWidth),
@@ -108,7 +108,7 @@ function staticLayer(cv, mode, config, draw, skin) {
         const r = rects[i], x = r.x + r.w / 2, bottom = r.y + r.h;
         style.card(layer, r, card.type !== 'carplay' && sport &&
             i === (layout.primary === null ? Math.floor(rects.length / 2) : layout.primary), skin);
-        if (skin.id === 'stock') style.accent(layer, r, sport);
+        if (isOem(skin)) style.accent(layer, r, sport, skin);
         if (card.type === 'carplay') return carplayCard(layer, r);
         if (card.type === 'data') return dataCard(layer, card, r, capacity(mode, layout, i), sport, skin);
         if (card.type === 'tyres') {
@@ -120,7 +120,7 @@ function staticLayer(cv, mode, config, draw, skin) {
                 const y = top + (Math.floor(index / 2) + 0.5) * row;
                 const keys = card.pressure ? ['pressure' + wheel] : [];
                 if (card.temperature) keys.push('tyre' + wheel);
-                if (skin.id !== 'stock') text(layer, wheel, x, y - size - 8, 14, skin.label, centerAlign);
+                if (!isOem(skin)) text(layer, wheel, x, y - size - 8, 14, skin.label, centerAlign);
                 return keys.map((key, j) => {
                     const m = metrics.get(key);
                     const font = j === 0 ? size : Math.round(size * 0.68);
@@ -223,8 +223,9 @@ function render(cv, data, config, draw) {
 }
 let backdrop;
 function renderBackdrop(cv, config) {
-    const {id, family} = themeFor(config);
-    if (!family) return false;
+    const theme = themeFor(config);
+    if (isOem(theme)) return false;
+    const {id, family} = theme;
     if (family === 'calibrate') return calibrate.renderBackdrop(cv);
     if (!backdrop) {
         const stem = family === 'mecha' ? family : id.replace('_', '-');

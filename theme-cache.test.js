@@ -3,6 +3,7 @@ const assert = require('assert'), fs = require('fs'), path = require('path'), Mo
 const {Canvas} = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
 const {layouts, sample, initial} = require(require('path').join(process.env.SIMULATOR_DIR, 'profiles.js'));
 const {THEMES, defaults, geometry} = require('./settings');
+const {isOem} = require('./themes');
 
 // Inspect the actual module roots in this process, without adding diagnostics to the vehicle.
 const roots = {
@@ -54,7 +55,7 @@ for (const theme of THEMES) {
     for (const mode of ['road', 'sport']) {
         const sport = mode === 'sport', margin = sport ? 12 : 14;
         const layout = config.modes[mode], placement = layouts[mode];
-        assert.strictEqual(app.frameTop(config, mode), theme.family ? 0 : 270 - placement.y);
+        assert.strictEqual(app.frameTop(config, mode), isOem(theme) ? 270 - placement.y : 0);
         if (theme.id === 'calibrate') continue;
         let cards, topInset = 0, edge = 0;
         if (theme.family === 'aerogp') {
@@ -70,7 +71,7 @@ for (const theme of THEMES) {
             assert(r.x - edge >= margin && r.x + r.w + edge <= placement.w - margin, theme.id + ' ' + mode);
         }
     }
-    if (theme.family && theme.id !== 'calibrate') for (const mode of ['road','sport']) {
+    if (!isOem(theme) && theme.id !== 'calibrate') for (const mode of ['road','sport']) {
         const layout=config.modes[mode];
         layout.columns[0].saved={};
         draw(mode);
@@ -78,8 +79,8 @@ for (const theme of THEMES) {
     }
     draw('road');
     draw('sport');
-    if (theme.family && theme.id !== 'calibrate') for (const mode of ['road','sport']) {
-        const cv = canvas[mode], top = mode === 'road' ? 6 : 4;
+    if (theme.id !== 'calibrate') for (const mode of ['road','sport']) {
+        const cv = canvas[mode], top = app.frameTop(config, mode) || (mode === 'road' ? 6 : 4);
         for (let i = 3; i < top * cv.w * 4; i += 4)
             assert.strictEqual(cv.d[i], 0, theme.id + ' ' + mode + ' top clearance');
     }
@@ -105,7 +106,7 @@ for (const theme of THEMES) {
     for (const buf of resident()) assert(!old.has(buf), theme.id + ' retained a pixel buffer');
 }
 
-for (const theme of THEMES.filter(t=>t.family && t.id!=='calibrate')) for (const mode of ['road','sport']) {
+for (const theme of THEMES.filter(t=>!isOem(t) && t.id!=='calibrate')) for (const mode of ['road','sport']) {
     config.theme=theme.id;
     const layout=config.modes[mode], name=theme.id.replace('_','-')+'-'+mode+'-bg';
     const meta=require('./assets/themes/'+name+'.json');
@@ -124,4 +125,4 @@ for (const theme of THEMES.filter(t=>t.family && t.id!=='calibrate')) for (const
     assert(expected.equals(Buffer.from(canvas[mode].d)),theme.id+' '+mode+' factory pixels');
     delete layout.columns[0].saved;
 }
-console.log('PASS: thirteen themes release their RGBA roots, warm ROAD/SPORT reuse, and factory/compose pixels match');
+console.log('PASS: ' + THEMES.length + ' themes release their RGBA roots, warm ROAD/SPORT reuse, and factory/compose pixels match');

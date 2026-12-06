@@ -11,7 +11,7 @@ const { Canvas } = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/r
 const { GHistory } = require('./g-history');
 const widget = require('./widget');
 const {SWEEP_MS, SWEEP_FRAME_MS} = require('./framework/widgets/runtime');
-let tick, modeChanged, client, probe, exitCode, renders = 0;
+let tick, modeChanged, client, probe, ambientLight, exitCode, renders = 0;
 let probeWake, feedSocket, feedWake, sweepWake, mainTick;
 let now = 10000, probeNow = 0, fixture, renderedSample;
 let paint = () => {};
@@ -79,6 +79,13 @@ const context = {
                 widget.render(canvas, sampleData(sample), settings);
                 paint(canvas);
             },
+            createAmbientLight() {
+                return ambientLight = {
+                    start() { this.started = true; },
+                    update(config) { this.config = config; },
+                    shutdown() { this.stopped = true; }
+                };
+            },
             createDiagProbe() {
                 probe = {
                     visible: [], power: [], coexistence: [], observed: [], started: false, stopped: false,
@@ -110,6 +117,7 @@ const context = {
     },
     Date: {now: () => now}, module: { exports: {} }, __dirname, Buffer, console: { log() {}, error(message) { warnings.push(message); } },
     process: { env: {}, uptime: () => now / 1000, on(name, fn) { handlers[name] = fn; }, exit(code) { exitCode = code; } },
+    setImmediate,
     setInterval(fn, ms) {
         assert.strictEqual(ms, 100);
         mainTick = fn;
@@ -148,7 +156,7 @@ function advanceSweep() {
             assert.equal(sample(update(initial, {[key]:ranges[key][0], demo:false}), 0)[key], ranges[key][0]);
         }
     }
-    vm.runInNewContext(fs.readFileSync(path.join(__dirname, 'framework/widgets/runtime.js'), 'utf8'), context);
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, './framework/widgets/runtime.js'), 'utf8'), context);
     context.module.exports.run(__dirname, 'widget');
     for (let i = 0; i < 30 && !modeChanged; i++) await Promise.resolve();
     assert(modeChanged, 'shared runtime establishes mode subscription');
@@ -271,6 +279,7 @@ function advanceSweep() {
     }
     const preferences = require('./settings').defaults();
     handlers.message({type: 'widget-settings', config: preferences});
+    assert.strictEqual(ambientLight.config, preferences);
     const configuredFrame = client.uploads[client.uploads.length - 1];
     assert(!configuredFrame.data.equals(replacement.data), 'settings IPC immediately changes the real widget output');
     const savedShape = client.layers.get(configuredFrame.ref);
@@ -300,6 +309,7 @@ function advanceSweep() {
 
     await new Promise(setImmediate);
     assert(probe.started);
+    assert(ambientLight.started, 'ambient status observation starts independently of the settings');
     assert(warnings.some(w => w.includes('missing FES')) && warnings.some(w => w.includes('BasicDataSet unavailable')));
     assert(warnings.some(w => w.includes('accelerator pedal unavailable')), 'missing new optional provider leaves the existing probe active');
     assert(watched.has('de.bmw.infotainment.vehicle.CDS') && watched.has('de.bmw.infotainment.vehicle.TPMS'));
@@ -345,6 +355,7 @@ function advanceSweep() {
     handlers.SIGTERM();
     assert.strictEqual(probeWake, undefined, 'shutdown cancels the pending wake');
     assert(probe.stopped);
+    assert(ambientLight.stopped);
     for (let i = 0; i < 20 && exitCode === undefined; i++) await Promise.resolve();
     assert.strictEqual(exitCode, 0);
 

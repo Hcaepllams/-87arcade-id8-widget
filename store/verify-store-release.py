@@ -20,8 +20,8 @@ from skin_terms import TERMS
 
 OUT = ROOT / 'release/out'
 STORE = ROOT / 'store/arcade-dashboard'
-TOOL_VERSION = "0.2.6"
-SETTINGS_VERSION = "0.2.5"
+TOOL_VERSION = "0.2.11"
+SETTINGS_VERSION = "0.2.7"
 RELEASE_URL = f'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}'
 NODE = os.environ.get('NODE8', 'node')
 assert subprocess.check_output([NODE, '--version']).strip() == b'v8.16.2'
@@ -32,7 +32,8 @@ PATTERNS = {
     'VIN': r'(?<![A-Za-z0-9+/])[A-HJ-NPR-Z0-9]{17}(?![A-Za-z0-9+/])',
     'address': r'(?<![.\w])(?:\d{1,3}\.){3}\d{1,3}(?![.\w])|'
                r'(?<![\w:])(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f])(?::[0-9a-f]{0,4}){2,7}(?![\w:])',
-    'chat configuration': r'[o]c_f4fdd|[f]eishu|[l]ark_(?:app|bot|webhook)|[h]ermes[_./-](?:agent|config)|飞书',
+    'chat configuration': r'[o]c_f4fdd|[f]eishu|[l]ark_(?:app|bot|webhook)|[h]ermes[_./-](?:agent|config)|飞'
+                          r'书',
     'network or local path': r'\bssid\b|[/]Users/|[/]home/[^/\s]+/',
 }
 TEXT_BRANDS = re.compile(r'(?<![a-zA-Z0-9])(?:' + '|'.join(map(re.escape, TERMS)) + r')(?![a-zA-Z0-9])', re.I)
@@ -92,14 +93,17 @@ def main():
     entries = json.loads(catalog.read_text())['components']
     assert [c['id'] for c in entries] == ['arcade-dashboard', 'arcade_settings']
     assert [c['version'] for c in entries] == [TOOL_VERSION, SETTINGS_VERSION]
-    assert entries[0]['description'] == 'Vehicle readings and thirteen cluster themes, including a screen calibration target.'
+    assert entries[0]['description'] == 'Vehicle readings and fourteen cluster themes, including a screen calibration target.'
     for locale in ('zh-CN', 'zh-Hans'):
-        assert entries[0]['texts'][locale]['description'] == '显示车辆数据，提供十三款仪表主题，含屏幕标定。'
+        assert entries[0]['texts'][locale]['description'] == '显示车辆数据，提供十四款仪表主题，含屏幕标定。'
     assert [c['releaseNotes'] for c in entries] == [
-        '更新多套仪表主题的背景与车辆图层，保留 13 套主题（含屏幕标定）。',
-        '使用正式主题名称，设置页采用 7+6 两行网格，并重烘 435 字字图集。',
+        '新增原厂黑金主题。原厂风格和原厂黑金共用 BMW 原车氛围灯颜色。默认开启八项颜色阈值，并提高多款主题的提醒颜色对比度。',
+        '主题列表新增原厂黑金，颜色阈值页可单独关闭默认开启的提醒。',
     ]
-    assert entries[1]['requires']['arcade-dashboard'] == entries[0]['version']
+    js("""const compare = require(process.argv[1]).compareVersions;
+    require('assert')(compare(process.argv[2], process.argv[3]) >= 0);""",
+       ROOT / 'mgu-store/native/mgu-updater/js/catalog.js', entries[0]['version'],
+       entries[1]['requires']['arcade-dashboard'])
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         for entry in entries:
@@ -165,7 +169,8 @@ def main():
         payload = tool / 'files'
         dashboard = ROOT / 'apps/club-dashboard'
         packaged = payload / 'apps/club-dashboard'
-        for pattern in ('*.js', 'assets/fonts/*.json', 'assets/themes/*.json', 'assets/themes/*.rgba.z'):
+        for pattern in ('*.js', 'someip-manifest.json', 'someipInterfaces/*.json',
+                        'assets/fonts/*.json', 'assets/themes/*.json', 'assets/themes/*.rgba.z'):
             for src in dashboard.glob(pattern):
                 if not src.name.endswith('.test.js'):
                     assert sha(src) == sha(packaged / src.relative_to(dashboard)), src.name
@@ -192,7 +197,12 @@ def main():
         require(p+'/kit/canvas'); require(p+'/apps/club-dashboard/widget');
         for(const i of Object.keys(m.proxies)) s.loadConfig(i);
         const lc=s.loadConfig('de.bmw.infotainment.lifecycle.lifecycle.Lifecycle');
-        require('assert')(lc.instances.Front && lc.fields.powerStateDetailed.event);""", payload)
+        const assert=require('assert');
+        assert(lc.instances.Front && lc.fields.powerStateDetailed.event);
+        const ambient=s.loadConfig(require(p+'/apps/club-dashboard/ambient-light').IFACE);
+        assert.strictEqual(ambient.fields.statusAmbientLightInteriorColour.getter.id, 3);
+        assert.strictEqual(ambient.fields.statusAmbientLightInteriorColour.event.id, 32771);
+        assert.strictEqual(ambient.fields.ambientLightInteriorColour.setter.id, 26);""", payload)
         elf = payload / 'carplay/build/arcade-carplay-feed'
         assert b'ELF 64-bit LSB' in subprocess.check_output(['file', elf]) and elf.read_bytes()[18:20] == b'\x3e\0'
         versions = re.findall(rb'\bGLIBC_(\d+(?:\.\d+)+)\b', subprocess.check_output(['objdump', '-p', elf]))
@@ -215,11 +225,15 @@ def main():
             assert sha(app / path) == sha(staged / path) == sha(settings / path)
         assert sha(app / 'src/settings.js') == sha(packaged / 'settings.js')
         assert sha(staged / 'src/font-cjk.json') == sha(settings / 'src/font-cjk.json')
-        js("""const p=process.argv[1], fs=require('fs'), face=require(p+'/src/font-atlas').sizes[0];
+        js("""const p=process.argv[1], fs=require('fs'), atlas=require(p+'/src/font-atlas'), assert=require('assert');
+        assert.strictEqual(atlas.source, 'PingFang.ttc');
+        const face=atlas.sizes[0];
         const modules=require(p+'/mgu-app.json').modules;
-        for(const f of modules) for(const c of fs.readFileSync(p+'/'+f,'utf8').match(/[^\\x00-\\x7f\\s]/g)||[])
-            require('assert')(face.glyphs[c.codePointAt(0)], c);
-        require('assert').strictEqual(Object.keys(face.glyphs).length, 435);
+        const expected=new Set(Array.from({length:95}, (_,i)=>String.fromCharCode(i+32)).concat(Array.from('°·–—…×±↑↓→←≥≤')));
+        for(const f of modules.filter(f=>f!=='src/font-atlas.js'))
+            for(const c of fs.readFileSync(p+'/'+f,'utf8').match(/[^\\x00-\\x7f\\s]/gu)||[]) expected.add(c);
+        for(const c of expected) assert(face.glyphs[c.codePointAt(0)], c);
+        assert.strictEqual(Object.keys(face.glyphs).length, expected.size);
         console.log(Object.keys(face.glyphs).length+' glyphs, 0 missing');""", app)
         js("""const p=process.argv[1], w=process.argv[2], d=w+'/donor.tgz';
         require(p+'/tools/test/synthetic_donor').tgz(d,{main:'javascript/entry.js'});

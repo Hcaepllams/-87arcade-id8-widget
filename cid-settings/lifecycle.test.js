@@ -212,12 +212,18 @@ function checkResponsiveControls(width) {
     }
     ui.openPage('general');
     const themes = require('./src/settings').THEMES;
+    const sizes = new Map(), drawText = ui.text;
+    ui.text = function(label, x, y, size, ...args) {
+        sizes.set(label, size);
+        return drawText.call(this, label, x, y, size, ...args);
+    };
     for (const theme of themes) {
         config.theme = theme.id;
         const controls = check().filter(t => t.key.startsWith('theme:'));
         assert.strictEqual(controls.length, themes.length);
         for (const [i, t] of controls.entries()) {
-            assert(ui.g.textWidth(themes[i].zh, 22) + 12 <= t.w, width + ' theme text overflow: ' + themes[i].zh);
+            const label = themes[i].zh;
+            assert(sizes.has(label) && ui.g.textWidth(label, sizes.get(label)) + 12 <= t.w, width + ' theme text overflow: ' + label);
         }
         const available = controls[controls.length - 1].x + controls[controls.length - 1].w - controls[0].x;
         assert(ui.g.textWidth('仪表皮肤', 29) + 12 + ui.g.textWidth(theme.description, 22) <= available);
@@ -225,6 +231,8 @@ function checkResponsiveControls(width) {
     const options = check().filter(t => t.key.startsWith('obd-mode:'));
     assert.deepStrictEqual(options.map(t => t.key.slice(9)), ['standard', 'coex']);
     options.forEach((t, i) => assert(ui.g.textWidth(obdModes[i].label, 22) + 16 <= t.w));
+    const light = check().find(t => t.key === 'ambient-light-sync');
+    assert(ui.g.textWidth('实验功能，切换主题时联动车灯，默认关闭', 18) + 23 + 131 <= light.w);
     config.obdCoexistence = true;
     for (const [interval, count] of [[240, 2], [480, 4], [2400, 2]]) {
         config.obdIntervalMs = interval;
@@ -268,10 +276,14 @@ function checkResponsiveControls(width) {
     await row('预览扫表');
     assert.equal(previews, 1);
     assert.equal(revision, rhmiRevision);
-    assert.equal(component('row4').cells.FrequencyText, '标准 100ms');
+    assert.equal(component('row4').cells.FrequencyText, '关 · 实验功能');
+    await row('氛围灯联动');
+    assert.strictEqual(config.ambientLightSync, true);
+    assert.equal(component('row4').cells.FrequencyText, '开 · 实验功能');
+    assert.equal(component('row5').cells.FrequencyText, '标准 100ms');
     await row('OBD 采集模式');
     assert.strictEqual(config.obdCoexistence, true);
-    assert.equal(component('row4').cells.FrequencyText, '外设共存');
+    assert.equal(component('row5').cells.FrequencyText, '外设共存');
     await row('返回');
     await row('普通模式');
     await row('第 1 栏');
@@ -402,6 +414,8 @@ function checkResponsiveControls(width) {
     assert.deepStrictEqual(config.modes.sport.columns.map(c => c.type), ['g', 'data', 'carplay']);
 
     await tap('tab:thresholds'); await tap('limit:oilPressure'); await tap('limit:enable');
+    assert.strictEqual(config.thresholds.oilPressure, undefined);
+    await tap('limit:enable');
     await tap('low:3'); await tap('high:2');
     assert.deepStrictEqual(config.thresholds.oilPressure, { low: 1.7, high: 6.6 });
     touch(1, 400, 530); touch(2, 400, 260); touch(3, 400, 260);
@@ -426,13 +440,17 @@ function checkResponsiveControls(width) {
     await tap('tab:general');
     await knob(0, 0, 7);
     assert.equal(app.cockpit.focus, 'theme:stock');
-    for (const id of ['aerogp', 'touge', 'bayshore']) {
+    for (const id of ['stock_gold', 'aerogp', 'touge', 'bayshore']) {
         await tap('theme:' + id);
         assert.equal(config.theme, id);
     }
     const ignitionBefore = config.ignitionSweep;
     await tap('ignition-sweep');
     assert.strictEqual(config.ignitionSweep, !ignitionBefore);
+    for (const enabled of [true, false]) {
+        await tap('ambient-light-sync');
+        assert.strictEqual(config.ambientLightSync, enabled);
+    }
     const gpuRevision = revision;
     await tap('preview-sweep');
     assert.equal(previews, 2);

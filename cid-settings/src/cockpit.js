@@ -83,7 +83,7 @@ class Cockpit {
         this.target(id, x, y, w, h, run);
     }
 
-    segments(items, x, y, w, h) {
+    segments(items, x, y, w, h, size = 22) {
         this.g.roundRect(x, y, w, h, 13, '#0b0d12');
         this.g.strokeRoundRect(x, y, w, h, 13, 1, '#212630');
         items.forEach(([id, label, run, selected], i) => {
@@ -91,7 +91,7 @@ class Cockpit {
             const cell = x + Math.round(w * (i + 1) / items.length) - left;
             if (selected) this.surface(left + 4, y + 4, cell - 8, h - 8, 10, pill, '#4c5568');
             else if (i && !items[i - 1][3]) this.g.fillRect(left, y + 15, 1, h - 30, '#282e3a');
-            this.text(label, left + cell / 2, y + h / 2 + 7, 22, selected ? C.text : run ? C.sub : C.disabled, 'center');
+            this.text(label, left + cell / 2, y + h / 2 + 7, size, selected ? C.text : run ? C.sub : C.disabled, 'center');
             this.target(id, left, y, cell, h, run);
         });
     }
@@ -198,23 +198,30 @@ class Cockpit {
     }
 
     general(menu, x, w) {
-        const { theme, ignitionSweep, obdCoexistence, obdIntervalMs } = menu.config;
+        const { theme, ignitionSweep, ambientLightSync, obdCoexistence, obdIntervalMs } = menu.config;
         const skin = THEMES.find(item => item.id === theme);
-        const selected = obdModes[Number(obdCoexistence)], half = (w - 16) / 2;
+        const selected = obdModes[Number(obdCoexistence)], controlW = (w - 32) / 3;
         this.region = 'left';
         this.text('仪表皮肤', x, 140, 29);
         this.text(skin.description, x + w, 140, 22, C.sub, 'right');
         const options = THEMES.map(item => ['theme:' + item.id, item.zh, () => {
             if (item !== skin) return menu.setTheme(item.id);
         }, item === skin]);
-        this.segments(options.slice(0, 7), x, 148, w, 48);
-        this.segments(options.slice(7), x, 198, w, 48);
-        this.surface(x, 249, half, 64, 14, quiet);
+        this.segments(options.slice(0, 7), x, 148, w, 48, 20);
+        this.segments(options.slice(7), x, 198, w, 48, 20);
+        this.surface(x, 249, controlW, 64, 14, quiet);
         this.text('点火扫表', x + 23, 289, 24);
-        this.text(ignitionSweep ? '开' : '关', x + half - 108, 289, 21, C.sub, 'right');
-        this.toggle(x + half - 92, 262, ignitionSweep);
-        this.target('ignition-sweep', x, 249, half, 64, () => menu.toggleIgnitionSweep());
-        this.button('preview-sweep', '预览扫表', x + half + 16, 249, half, 64, () => menu.previewSweep());
+        this.text(ignitionSweep ? '开' : '关', x + controlW - 108, 289, 21, C.sub, 'right');
+        this.toggle(x + controlW - 92, 262, ignitionSweep);
+        this.target('ignition-sweep', x, 249, controlW, 64, () => menu.toggleIgnitionSweep());
+        this.button('preview-sweep', '预览扫表', x + controlW + 16, 249, controlW, 64, () => menu.previewSweep());
+        const lightX = x + 2 * (controlW + 16);
+        this.surface(lightX, 249, controlW, 64, 14, quiet);
+        this.text('氛围灯联动', lightX + 23, 276, 24);
+        this.text('实验功能，切换主题时联动车灯，默认关闭', lightX + 23, 300, 18, C.sub);
+        this.text(ambientLightSync ? '开' : '关', x + w - 108, 289, 21, C.sub, 'right');
+        this.toggle(x + w - 92, 262, ambientLightSync);
+        this.target('ambient-light-sync', lightX, 249, controlW, 64, () => menu.toggleAmbientLightSync());
 
         this.line(x, 324, w);
         this.text('OBD 采集模式', x, 370, 29);

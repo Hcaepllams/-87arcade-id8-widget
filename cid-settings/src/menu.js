@@ -37,6 +37,7 @@ class Menu {
     reset() { return this.replace(defaults()); }
     setTheme(theme) { return this.change(c => { c.theme = theme; }); }
     toggleIgnitionSweep() { return this.change(c => { c.ignitionSweep = !c.ignitionSweep; }); }
+    toggleAmbientLightSync() { return this.change(c => { c.ambientLightSync = !c.ambientLightSync; }); }
     setObdCoexistence(enabled) {
         return this.change(c => { c.obdCoexistence = enabled; });
     }
@@ -134,6 +135,7 @@ class Menu {
                 row('仪表皮肤', () => this.setTheme(THEMES[(theme + 1) % THEMES.length].id), THEMES[theme].zh),
                 row('点火扫表', () => this.toggleIgnitionSweep(), config.ignitionSweep ? '开' : '关'),
                 row('预览扫表', () => this.previewSweep()),
+                row('氛围灯联动', () => this.toggleAmbientLightSync(), (config.ambientLightSync ? '开' : '关') + ' · 实验功能'),
                 row('OBD 采集模式', () => this.setObdCoexistence(!enabled), obdModes[Number(enabled)].label),
                 ...(enabled ? obdSteps.filter(d => nextObdInterval(config.obdIntervalMs, d) !== config.obdIntervalMs)
                     .map(d => row((d > 0 ? '+' : '') + d, () => this.adjustObdInterval(d), config.obdIntervalMs + ' ms')) : [])

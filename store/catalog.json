@@ -4,7 +4,7 @@
     {
       "id": "arcade-dashboard",
       "kind": "tool",
-      "version": "0.2.6",
+      "version": "0.2.11",
       "mguHmi": [
         "ID8"
       ],
@@ -14,14 +14,14 @@
       },
       "uninstallable": true,
       "title": "87 Arcade Cluster",
-      "description": "Vehicle readings and thirteen cluster themes, including a screen calibration target.",
-      "releaseNotes": "更新多套仪表主题的背景与车辆图层，保留 13 套主题（含屏幕标定）。",
+      "description": "Vehicle readings and fourteen cluster themes, including a screen calibration target.",
+      "releaseNotes": "新增原厂黑金主题。原厂风格和原厂黑金共用 BMW 原车氛围灯颜色。默认开启八项颜色阈值，并提高多款主题的提醒颜色对比度。",
       "artifact": {
-        "name": "arcade-dashboard@0.2.6.tgz",
-        "size": 20463701,
-        "sha256": "a759ed8c8d53b435bae5f012b7c813e3bd6ec20defa49e97ed1a78f75343cfba",
-        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.6/arcade-dashboard-0.2.6.tgz",
-        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.6/arcade-dashboard-0.2.6.tgz"
+        "name": "arcade-dashboard@0.2.11.tgz",
+        "size": 20466979,
+        "sha256": "aec3f3eb84c2e427c513eda4f950ef3b474f2c200eda52a4cb0e512e524914f4",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.11/arcade-dashboard-0.2.11.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.11/arcade-dashboard-0.2.11.tgz"
       },
       "icon": "87-arcade.png",
       "iconSize": 7503,
@@ -29,36 +29,36 @@
       "texts": {
         "zh-CN": {
           "title": "87 Arcade 仪表",
-          "description": "显示车辆数据，提供十三款仪表主题，含屏幕标定。"
+          "description": "显示车辆数据，提供十四款仪表主题，含屏幕标定。"
         },
         "zh-Hans": {
           "title": "87 Arcade 仪表",
-          "description": "显示车辆数据，提供十三款仪表主题，含屏幕标定。"
+          "description": "显示车辆数据，提供十四款仪表主题，含屏幕标定。"
         }
       }
     },
     {
       "id": "arcade_settings",
       "kind": "app",
-      "version": "0.2.5",
+      "version": "0.2.7",
       "build": "unit",
       "mguHmi": [
         "ID8"
       ],
       "requires": {
-        "arcade-dashboard": "0.2.6",
+        "arcade-dashboard": "0.2.11",
         "cluster-render": "0.4.0"
       },
       "uninstallable": true,
       "title": "87 Arcade Settings",
       "description": "Choose dashboard layouts, readings and colour thresholds.",
-      "releaseNotes": "使用正式主题名称，设置页采用 7+6 两行网格，并重烘 435 字字图集。",
+      "releaseNotes": "主题列表新增原厂黑金，颜色阈值页可单独关闭默认开启的提醒。",
       "artifact": {
-        "name": "arcade_settings@0.2.5.tgz",
-        "size": 233485,
-        "sha256": "25792ca21246e6921738d2dde34ce5501b432f2284880891cc733704a1d7f4a7",
-        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.6/arcade_settings-0.2.5.tgz",
-        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.6/arcade_settings-0.2.5.tgz"
+        "name": "arcade_settings@0.2.7.tgz",
+        "size": 238327,
+        "sha256": "c3a57b7cd06e6ef9baf25401aaff70af9e802da888c7b8f76eab0cd4e189daf4",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.11/arcade_settings-0.2.7.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.11/arcade_settings-0.2.7.tgz"
       },
       "icon": "87-arcade.png",
       "iconSize": 7503,

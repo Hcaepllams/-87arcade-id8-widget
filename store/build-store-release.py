@@ -5,7 +5,6 @@ import json
 import os
 import shutil
 import subprocess
-import tarfile
 import tempfile
 from pathlib import Path
 
@@ -14,8 +13,8 @@ STORE = ROOT / "store/arcade-dashboard"
 OUT = ROOT / "release/out"
 DASH = ROOT / "apps/club-dashboard"
 SETTINGS = ROOT / "apps/club-settings"
-TOOL_VERSION = "0.2.6"
-SETTINGS_VERSION = "0.2.5"
+TOOL_VERSION = "0.2.11"
+SETTINGS_VERSION = "0.2.7"
 BASE = f"https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}"
 
 
@@ -69,8 +68,8 @@ def tool():
     include("cluster-render.d/arcade87.conf", mode="0644")
     meta = dict(id="arcade-dashboard", kind="tool", version=TOOL_VERSION, mguHmi=["ID8"],
                 requires={"mgu-deploy": "0.7.0", "cluster-render": "0.5.10"}, uninstallable=True,
-                title="87 Arcade Cluster", description="Vehicle readings and thirteen cluster themes, including a screen calibration target.",
-                releaseNotes="更新多套仪表主题的背景与车辆图层，保留 13 套主题（含屏幕标定）。")
+                title="87 Arcade Cluster", description="Vehicle readings and fourteen cluster themes, including a screen calibration target.",
+                releaseNotes="新增原厂黑金主题。原厂风格和原厂黑金共用 BMW 原车氛围灯颜色。默认开启八项颜色阈值，并提高多款主题的提醒颜色对比度。")
     names = ["arcade-dashboard", "arcade-carplay-feed"]
     units = [name + ".service" for name in names]
     write_json(STORE / "component.json", dict(meta, files=files, units=[dict(name=u) for u in units],
@@ -82,22 +81,11 @@ def tool():
 
 
 def settings():
-    descriptor = json.loads((SETTINGS / "mgu-app.json").read_text())
-    assert descriptor["version"] == SETTINGS_VERSION
-    name = f"arcade_settings@{SETTINGS_VERSION}.src.tgz"
-    dest = STORE.parent / "arcade_settings"
-    with tarfile.open(SETTINGS / name) as archive:
-        files = [dict(path=entry.name, mode=f"{entry.mode:04o}") for entry in archive.getmembers()]
-    for path in [file["path"] for file in files] + ["src/font-cjk.json"]:
-        target = dest / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(SETTINGS / path, target)
-    shutil.copyfile(SETTINGS / name, OUT / f"arcade_settings-{SETTINGS_VERSION}.tgz")
-    meta = dict(id="arcade_settings", kind="app", version=SETTINGS_VERSION, build="unit", mguHmi=["ID8"],
-                requires={"arcade-dashboard": TOOL_VERSION, "cluster-render": "0.4.0"}, uninstallable=True,
-                title="87 Arcade Settings", description="Choose dashboard layouts, readings and colour thresholds.",
-                releaseNotes="使用正式主题名称，设置页采用 7+6 两行网格，并重烘 435 字字图集。")
-    write_json(dest / "component.json", dict(meta, files=files))
+    meta = json.loads((STORE.parent / "arcade_settings/component.json").read_text())
+    assert meta["version"] == SETTINGS_VERSION
+    meta.pop("files")
+    shutil.copyfile(SETTINGS / f"arcade_settings@{SETTINGS_VERSION}.src.tgz",
+                    OUT / f"arcade_settings-{SETTINGS_VERSION}.tgz")
     return meta
 
 
@@ -107,7 +95,7 @@ def main():
     icon = OUT / "87-arcade.png"
     shutil.copyfile(SETTINGS / f"arcade_settings@{SETTINGS_VERSION}/rhmiData/variantGroups/Common/images/arcade.png", icon)
     assert icon.stat().st_size <= 128 * 1024
-    localized = [("87 Arcade 仪表", "显示车辆数据，提供十三款仪表主题，含屏幕标定。"),
+    localized = [("87 Arcade 仪表", "显示车辆数据，提供十四款仪表主题，含屏幕标定。"),
                  ("87 Arcade 设置", "设置仪表布局、显示数据和颜色阈值。")]
     for entry, (title, description) in zip(entries, localized):
         tag = entry["id"] + "@" + entry["version"]
