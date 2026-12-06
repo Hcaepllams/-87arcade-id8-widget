@@ -80,9 +80,133 @@ function gPosition(lat, longitudinal, x, y, radius) {
     return [x - lat / scale * radius, y + longitudinal / scale * radius];
 }
 
-function drawWordmark(cv, titleWidth, titleY, centerX = cv.w / 2) {
+function bilinearTaps(sourceSize, size) {
+    const step = sourceSize / size, radius = Math.max(1, step);
+    return Array.from({length: size}, (_, i) => {
+        const center = (i + 0.5) * step - 0.5;
+        const start = Math.max(0, Math.ceil(center - radius));
+        const end = Math.min(sourceSize - 1, Math.floor(center + radius));
+        const weights = Array.from({length: end - start + 1}, (_, tap) => 1 - Math.abs(center - start - tap) / radius);
+        const total = weights.reduce((sum, weight) => sum + weight, 0);
+        return {start, weights: weights.map(weight => weight / total)};
+    });
+}
+
+const neonPad = 18;
+
+function doubleBoxBlur(source, target, offset, length, lines, step, stride, radius) {
+    // Two equal boxes give a triangular kernel. Advance it with the difference of two running sums.
+    const size = 2 * radius + 1, scale = 1 / (size * size);
+    const incoming = (size + 1) * step, outgoing = (size - 1) * step;
+    const last = length - 1, incomingLimit = last - size, outgoingStart = size - 1;
+    for (let line = 0; line < lines; line++) {
+        let at = offset + line * stride, sum = source[at] * size, delta = -source[at];
+        for (let i = 1; i <= size; i++) {
+            const value = source[at + i * step];
+            sum += value * (size - i);
+            delta += value;
+        }
+        for (let i = 0; i < last; i++, at += step) {
+            target[at] = sum * scale;
+            sum += delta;
+            if (i < incomingLimit) delta += source[at + incoming];
+            delta -= 2 * source[at + step];
+            if (i >= outgoingStart) delta += source[at - outgoing];
+        }
+        target[at] = sum * scale;
+    }
+}
+
+function glowMask(mask, w, h, radius, scratch) {
+    const glow = new Float32Array(mask.length);
+    // The tight kernel cannot reach the outer part of the pad.
+    const inset = Math.max(0, neonPad - 2 * radius), offset = inset * (w + 1);
+    const width = w - 2 * inset, height = h - 2 * inset;
+    doubleBoxBlur(mask, scratch, offset, width, height, 1, w, radius);
+    doubleBoxBlur(scratch, glow, offset, height, width, w, 1, radius);
+    return glow;
+}
+
+function resampleNeon(coreAlpha, accentMask, w, width, height, pad) {
+    const across = bilinearTaps(wordmark.width, width), down = bilinearTaps(wordmark.height, height);
+    const rowAlpha = new Float32Array(width * wordmark.height), rowRed = new Float32Array(rowAlpha.length);
+    // Widen the bilinear filter when shrinking and weight chroma by coverage.
+    for (let y = 0, at = 0; y < wordmark.height; y++) {
+        for (let x = 0; x < width; x++, at++) {
+            const cols = across[x];
+            let src = (y * wordmark.width + cols.start) * 4, alpha = 0, red = 0;
+            for (let i = 0; i < cols.weights.length; i++, src += 4) {
+                const coverage = cols.weights[i] * titlePixels[src + 3];
+                alpha += coverage;
+                red += coverage * (titlePixels[src] - titlePixels[src + 2]);
+            }
+            rowAlpha[at] = alpha;
+            rowRed[at] = red;
+        }
+    }
+    for (let y = 0; y < height; y++) {
+        const rows = down[y];
+        for (let x = 0; x < width; x++) {
+            let src = rows.start * width + x, alpha = 0, red = 0;
+            for (let i = 0; i < rows.weights.length; i++, src += width) {
+                alpha += rows.weights[i] * rowAlpha[src];
+                red += rows.weights[i] * rowRed[src];
+            }
+            if (alpha < 0.5) continue;
+            const at = (y + pad) * w + x + pad;
+            coreAlpha[at] = alpha / 255;
+            accentMask[at] = Math.max(0, Math.min(alpha, (red - 36 * alpha) / 125)) / 255;
+        }
+    }
+}
+
+function goldWordmark(cv, width, height, centerX, titleY) {
+    const pad = neonPad, w = width + 2 * pad, h = height + 2 * pad;
+    const mark = new cv.constructor(w, h);
+    const left = centerX - w / 2, top = titleY - pad;
+    const coreAlpha = new Float32Array(w * h), accentMask = new Float32Array(w * h);
+    resampleNeon(coreAlpha, accentMask, w, width, height, pad);
+    const scratch = new Float32Array(w * h);
+    const ambient = glowMask(coreAlpha, w, h, 13, scratch);
+    const corona = glowMask(coreAlpha, w, h, 4, scratch);
+    const accentCorona = glowMask(accentMask, w, h, 4, scratch);
+    const backdrop = cv.d, pixels = mark.d;
+    const x0 = Math.round(left), y0 = Math.round(top);
+    const amber = [255, 150, 20], champagne = [255, 201, 56], warmCorona = [0, 25, 24];
+    const white = [255, 248, 230];
+    for (let y = 0, at = 0; y < h; y++) {
+        const shine = Math.max(0, 1 - Math.abs((y - pad) / height - 0.34) / 0.66);
+        const warmCore = [0, -17 + 15 * shine, -82 + 66 * shine];
+        const rowFade = Math.min(1, Math.min(y, h - 1 - y) / 8);
+        let dst = ((y0 + y) * cv.w + x0) * 4;
+        for (let x = 0; x < w; x++, at++, dst += 4) {
+            // Fade the last few pixels of the wide blur, whose support extends past the pad.
+            const fade = rowFade * Math.min(1, Math.min(x, w - 1 - x) / 8);
+            const wide = 0.24 * ambient[at] * fade * fade;
+            const tight = 0.72 * corona[at], trim = 0.72 * accentCorona[at];
+            const core = coreAlpha[at], through = 1 - core;
+            const glowAlpha = wide + tight * (1 - wide), alpha = core + glowAlpha * through;
+            if (alpha < 0.5 / 255) continue;
+            const src = at * 4, backdropAlpha = backdrop[dst + 3] / 255;
+            for (let c = 0; c < 3; c++) {
+                // Start with the body tint and warm only the accent share of each mask.
+                const wash = wide * amber[c], coronaLight = tight * champagne[c] - trim * warmCorona[c];
+                const light = wash + coronaLight * (1 - wash / 255);
+                // Screen the two glows against the card surface, then lay the sharp tube over them.
+                const glow = light + backdrop[dst + c] * backdropAlpha * (glowAlpha - light / 255);
+                const tube = white[c] * core + warmCore[c] * accentMask[at];
+                pixels[src + c] = Math.round((tube + glow * through) / alpha);
+            }
+            pixels[src + 3] = Math.round(alpha * 255);
+        }
+    }
+    cv.blit(mark, left, top);
+}
+
+function drawWordmark(cv, titleWidth, titleY, centerX = cv.w / 2, options) {
     if (!titlePixels) loadWordmark();
     const titleHeight = titleWidth * wordmark.height / wordmark.width;
+    if (options && options.gold) return goldWordmark(cv, titleWidth, Math.round(titleHeight), centerX, titleY);
     // Canvas.drawImage forces opaque alpha, so scale the transparent crop before blitting it.
     const mark = new cv.constructor(titleWidth, Math.round(titleHeight));
     for (let y = 0; y < mark.h; y++) {

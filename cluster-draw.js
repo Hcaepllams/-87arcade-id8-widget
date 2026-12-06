@@ -192,12 +192,14 @@ function chassis(cv, x, y, scale, skin = skins.stock) {
 }
 
 function wheel(cv, body, i, pressure, temperature, anim, skin = skins.stock) {
-    const normal = skin.id === 'stock' ? silver : skin.id === 'stock_gold' || skin.id === 'mecha' ? skin.unit : skin.inner;
+    const normal = skin.id === 'stock' ? silver : skin.id === 'mecha' ? skin.unit : skin.inner;
     const live = [skin.hot, skin.warn, skin.cold].find(c => pressure === c || temperature === c) ||
         (pressure === skin.text || temperature === skin.text ? normal : skin.missing);
     const tint = anim && anim.peak ? skin.hot : anim && !anim.settle ? normal : live;
-    const s = body.scale, x = body.x + (i % 2 ? 17 : -22) * s, y = body.y + (i < 2 ? -26 : 15) * s;
-    cv.roundRect(x, y, 5 * s, 13 * s, isOem(skin) ? 2 * s : s,
+    const s = body.scale, front = i < 2;
+    const x = body.x + (i % 2 ? 17 : -22) * s;
+    const y = body.y + (front ? -26 : 15) * s;
+    cv.roundRect(x, y, 5 * s, 13 * s, (isOem(skin) ? 2 : 1) * s,
         anim && !anim.peak ? opacity(tint, anim.wheels[i] * (1 - anim.settle) + anim.settle) : tint);
 }
 

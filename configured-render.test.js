@@ -19,7 +19,7 @@ for (const theme of ['stock', 'stock_gold']) for (const mode of ['road', 'sport'
             layout.columns = Array.from({length: count}, (_, i) => type === 'tyres' ? tyreCard() :
                 type === 'g' || (type === 'carplay' && i === (primary === null ? count - 1 : primary)) ? {type} : dataCard(['oil', 'coolant', 'boost']));
             layout.primary = primary;
-            const {cv, staticText} = trace(mode);
+            const {cv, ops, staticText} = trace(mode);
             cv._onText = (s, x, y, size, color, opts) => {
                 assert(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(size));
                 assert(y + layouts[mode].y >= 270 && y < cv.h, 'text remains below navigation and above bottom edge');
@@ -33,14 +33,36 @@ for (const theme of ['stock', 'stock_gold']) for (const mode of ['road', 'sport'
             assert(!cv.d.subarray(0, (mode === 'sport' ? 72 : 94) * cv.w * 4).some(Boolean));
             const rects = geometry(mode, layout);
             rects.forEach((r, i) => { assert(r.x >= 0 && r.x + r.w <= cv.w); assert(capacity(mode, layout, i) >= 3); });
+            if (theme === 'stock_gold' && type !== 'tyres') {
+                const r = rects[Math.floor(count / 2)], marks = ops.filter(([op]) => op === 'mark');
+                assert.equal(marks.length, 1);
+                assert.equal(marks[0][2] + marks[0][1].w / 2, r.x + r.w / 2);
+                assert.equal(marks[0][3], r.y + r.h - 80);
+                assert.equal(marks[0][3] + marks[0][1].h, r.y + r.h - 2);
+                const pixels = marks[0][1].d;
+                assert(pixels.some((v, i) => i % 4 === 3 && v && pixels[i - 2] > pixels[i - 1]));
+                assert(!pixels.some((v, i) => i % 4 === 3 && v && pixels[i - 2] < pixels[i - 1]));
+            } else if (theme === 'stock_gold') {
+                const marks = ops.filter(([op]) => op === 'mark');
+                assert.equal(marks.length, rects.length);
+                for (const [i, r] of rects.entries()) {
+                    const [, mark, x, y] = marks[i];
+                    assert(x >= r.x && x + mark.w <= r.x + r.w);
+                    assert.equal(y + mark.h / 2, r.y + r.h / 2);
+                    const panels = ops.filter(([op, px, , w]) => (op === 'ramp' || op === 'panel') &&
+                        px > r.x && px + w < r.x + r.w);
+                    assert.deepStrictEqual(panels.map(([op, , py]) => [op, py]), [['ramp', r.y + 1]]);
+                }
+            }
             const window = carplayViewport(mode, config);
             if (type === 'carplay') {
                 const {x, y, w, h} = window, offset = (x, y) => (y * cv.w + x) * 4;
-                const r = rects[layout.columns.findIndex(card => card.type === 'carplay')];
+                const i = layout.columns.findIndex(card => card.type === 'carplay'), r = rects[i];
+                const footer = theme === 'stock_gold' && i === Math.floor(count / 2) ? 82 : 0;
                 assert.equal(x, r.x + 6);
                 assert.equal(y, r.y + 8);
                 assert(w % 4 === 0 && r.w - w >= 12 && r.w - w <= 15);
-                assert(h % 4 === 0 && r.h - h >= 14 && r.h - h <= 17);
+                assert(h % 4 === 0 && r.h - h - footer >= 14 && r.h - h - footer <= 17);
                 const carplayLabels = staticText.filter(([s]) => s === 'CARPLAY' || s === 'WAITING');
                 assert.deepStrictEqual(carplayLabels.map(([s]) => s), ['CARPLAY', 'WAITING']);
                 for (const [, labelX, labelY, , , opts] of carplayLabels) {
@@ -95,6 +117,7 @@ function trace(mode) {
         arc(...args) { ops.push(['arc', ...args]); super.arc(...args); }
         line(...args) { ops.push(['line', ...args]); super.line(...args); }
         roundRect(...args) { ops.push(['panel', ...args]); super.roundRect(...args); }
+        strokeRoundRect(...args) { ops.push(['stroke', ...args]); super.strokeRoundRect(...args); }
         rampRect(...args) { ops.push(['ramp', ...args]); super.rampRect(...args); }
         fillRect(...args) { ops.push(['fill', ...args]); super.fillRect(...args); }
         blit(...args) { ops.push(['mark', ...args]); super.blit(...args); }
@@ -339,8 +362,9 @@ console.log('PASS: ROAD and SPORT sweep phases advance and converge byte-for-byt
 
 for (const mode of ['road', 'sport']) {
     const config = Object.assign(defaults(), {theme:'stock_gold'});
-    const {cv, ops} = trace(mode);
-    const data = Object.assign({}, initial, {mode, valid:true, oil:45, coolant:90, iat:58, oilPressure:0.9});
+    const {cv, ops, staticText, liveText} = trace(mode);
+    const data = Object.assign({}, initial, {mode, valid:true, oil:45, coolant:90, iat:58, oilPressure:0.9,
+        tyreFL:12, pressureFR:1.8, tyreRL:102});
     render(cv, data, config);
     const skin = skinFor(config), sport = mode === 'sport';
     assert(ops.some(op => op[0] === 'card' && op[5] === 10 &&
@@ -352,6 +376,66 @@ for (const mode of ['road', 'sport']) {
     }
     if (sport) assert.deepStrictEqual(ops.filter(op => op[0] === 'quad').slice(0, 3).map(op => op[2]),
         ['#ffd27d', '#b8862b', '#ff1e2d']);
+    const layout = config.modes[mode], index = layout.columns.findIndex(card => card.type === 'tyres');
+    const r = geometry(mode, layout)[index], cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    const marks = () => ops.filter(op => op[0] === 'mark');
+    assert.equal(marks().length, 1);
+    const [, mark, x, y] = marks()[0];
+    assert.equal(x + mark.w / 2, cx);
+    assert.equal(y + mark.h / 2, cy);
+    assert(mark.d.some((v, i) => i % 4 === 3 && v > 230 && mark.d[i - 2] >= 242 && mark.d[i - 1] >= 215), 'tube has a warm white core');
+    const alphaAt = (x, y) => mark.d[(y * mark.w + x) * 4 + 3];
+    assert(Array.from({length: mark.h}, (_, y) => y).some(y => alphaAt(14, y) > 0), 'halo reaches into the padding');
+    assert(!mark.d.some((v, i) => {
+        const px = i / 4 | 0, x = px % mark.w, y = (px / mark.w) | 0;
+        return v && (x === 0 || x === mark.w - 1 || y === 0 || y === mark.h - 1);
+    }), 'halo falls to zero on every edge');
+    assert.equal(mark.w, Math.min(170, Math.round(r.w * 0.62)) + 36);
+    const tyreOps = ops.filter(([, x, , w]) => x >= r.x && x + w <= r.x + r.w);
+    assert.deepStrictEqual(tyreOps.filter(([op]) => op === 'stroke').map(op => op.slice(1, 5)), [[r.x, r.y, r.w, r.h]]);
+    assert.deepStrictEqual(tyreOps.filter(([op, , y]) => (op === 'panel' || op === 'ramp') &&
+        y > cy - 4 && y < cy + 4), [], 'nothing crosses the card midline');
+    assert.deepStrictEqual(tyreOps.filter(([op, , y]) => op === 'ramp' && y === r.y + 1).map(op => op[4]), [2]);
+    const tyrePanels = () => ops.filter(([op, x, , w]) => (op === 'panel' || op === 'ramp') &&
+        x > r.x && x + w < r.x + r.w);
+    const readings = () => liveText.filter(([, x]) => x > r.x && x < r.x + r.w);
+    function checkCorners(rowsPerWheel) {
+        const labels = staticText.filter(([, , , , tint]) => tint === '#9e8a64'), values = readings();
+        assert.deepStrictEqual(labels.map(([s]) => s), ['FL', 'FR', 'RL', 'RR']);
+        assert.equal(values.length, 8 * rowsPerWheel);
+        labels.forEach(([, x, labelY, labelSize], i) => {
+            const top = i < 2 ? r.y : y + mark.h, bottom = i < 2 ? y : r.y + r.h;
+            const first = i * rowsPerWheel * 2, lastY = values[first + rowsPerWheel * 2 - 1][2];
+            assert(labelY - labelSize >= top + 16 && lastY <= bottom - 16, 'readings clear the logo halo and card edges');
+            assert(Math.abs((labelY - labelSize + lastY) / 2 - (top + bottom) / 2) <= 3, 'readings fill each half evenly');
+            for (let j = first; j < first + rowsPerWheel * 2; j += 2) {
+                const [number, unit] = [values[j], values[j + 1]];
+                assert.equal(number[2], unit[2]);
+                assert(Math.abs((bounds(number).left + bounds(unit).right) / 2 - x) < 1, 'number and unit share the label center');
+            }
+        });
+    }
+    checkCorners(2);
+    assert.deepStrictEqual(readings().filter((_, i) => i % 2 === 0).map(([, , , , tint]) => tint),
+        [skin.text, skin.low, skin.warn, skin.text, skin.text, skin.hot, skin.text, skin.text]);
+    assert.deepStrictEqual(tyrePanels().map(([op, , y]) => [op, y]), [['ramp', r.y + 1]]);
+    const steady = Buffer.from(cv.d);
+    render(cv, Object.assign({}, data, {intro:0.16}), config);
+    render(cv, Object.assign({}, data, {intro:0.49}), config);
+    assert.equal(tyrePanels().length, 1, 'the sweep adds no tyre status graphics');
+    render(cv, Object.assign({}, data, {intro:1}), config);
+    assert(steady.equals(Buffer.from(cv.d)));
+    assert.equal(marks().length, 1, 'tyre data updates reuse the static wordmark');
+
+    for (const pressure of [true, false]) {
+        layout.columns[index] = {type:'tyres', pressure, temperature:!pressure};
+        liveText.length = 0;
+        staticText.length = 0;
+        render(cv, Object.assign({}, data, {valid:false}), config);
+        const unit = pressure ? 'bar' : '°C';
+        assert.deepStrictEqual(readings().map(([s]) => s), ['--', unit, '--', unit, '--', unit, '--', unit]);
+        checkCorners(1);
+    }
 }
 for (const {id} of require('./settings').THEMES) {
     const config = defaults(), mode = 'road', display = trace(mode);
@@ -472,7 +556,7 @@ console.log('PASS: Cyber static header, steady digits, full peak telemetry bars,
 
 if (process.argv.includes('--review')) {
     const fs = require('fs'), path = require('path');
-    const out = path.resolve(__dirname, './.impeccable/review');
+    const out = path.resolve(__dirname, '../../.impeccable/review');
     if (!fs.existsSync(out)) fs.mkdirSync(out);
     for (const [name, config, intro] of [
         ['road', defaults()], ['sport', defaults()], ['road-20metrics', fullConfig('road', 20)],
