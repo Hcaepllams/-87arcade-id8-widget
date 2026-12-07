@@ -367,6 +367,7 @@ for (const mode of ['road', 'sport']) {
         tyreFL:12, pressureFR:1.8, tyreRL:102});
     render(cv, data, config);
     const skin = skinFor(config), sport = mode === 'sport';
+    assert.strictEqual(skin.cold, '#dce3eb');
     assert(ops.some(op => op[0] === 'card' && op[5] === 10 &&
         JSON.stringify(op[6]) === JSON.stringify([[0, '#0d0c09dc'], [1, '#050504e8']])));
     assert(ops.some(op => op[0] === 'ramp' && op[6][1] === (sport ? '#ff2430' : '#e5b34c')));
@@ -450,7 +451,7 @@ for (const {id} of require('./settings').THEMES) {
     const skin = skinFor(config);
     const explicitColors = {
         stock: ['#ffffff', '#56b8ff', '#f0b05c', '#ff423d'],
-        stock_gold: ['#fff6e5', '#4db8ff', '#ffae2b', '#ff2b36'],
+        stock_gold: ['#edd087', '#dce3eb', '#ff841a', '#ff2b36'],
         touge: ['#ffffff', '#6cc4ff', '#ffb800', '#ff2436'],
         cyber: ['#d7fbff', '#3b9eff', '#ffc857', '#ff3b5c']
     };

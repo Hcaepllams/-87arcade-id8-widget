@@ -26,7 +26,7 @@ ROAD（1040 × 608，5 fps）和 SPORT（840 × 528，10 fps）可分别设置 1
 
 ## 中控设置
 
-`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.7`。仪表组件 `arcade-dashboard 0.2.12` 提供 14 款主题，包括原厂黑金（`stock_gold`，OEM Black & Gold）和屏幕标定（`calibrate`）。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
+`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.7`。仪表组件 `arcade-dashboard 0.2.13` 提供 14 款主题，包括原厂黑金（`stock_gold`，OEM Black & Gold）和屏幕标定（`calibrate`）。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
 
 ## 当前架构
 
@@ -73,6 +73,8 @@ node vehicle-layout.test.js
 Store 从 [catalog Release](https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/catalog/catalog.json) 读取目录，安装包作为对应版本 Release 的附件提供。目录源码见 `store/catalog.json`。构建和离线校验使用完整发布工作区，把 `ARCADE_RELEASE_WORKSPACE` 指向该工作区根目录。
 
 ## 更新记录
+
+- **v0.2.13** 原厂黑金的低温和低压读数改为霜银白，正常读数用香槟金，预警用深橙色。支持商店热升级。
 
 - **v0.2.12** 原厂黑金的轮胎卡片采用铺满卡面的 2×2 布局，中央悬浮香槟金霓虹字标 `87 ARCADE`。字标随静态图层缓存，支持通过商店热升级。
 
