@@ -57,7 +57,7 @@ function dataCard(layer, card, r, cap, sport, skin) {
         if (!spread && rows >= 5 && i % rows) layer.fillRect(x, Math.round(y), right - x, 1, '#ffffff14');
         style.track(layer, barX, barY, barWidth, barHeight, skin);
         if (m.key === 'boost') layer.fillRect(Math.round(barX - m.min / (m.max - m.min) * barWidth),
-            barY - 2, 1, barHeight + 4, '#8da9c2');
+            barY - 2, 1, barHeight + 4, skin.id === 'stock_gold' ? '#8a7a58' : '#8da9c2');
         if (skin.id === 'mecha') layer.fillRect(x - 7, labelY - 8, 3, 3, skin.unit);
         return {m, barX, baseline, numberRight, numberWidth, size, barY, barWidth, barHeight};
     });
@@ -124,15 +124,16 @@ function goldTyreCard(layer, card, r, sport, draw) {
         const cx = x + (i % 2 ? 1 : -1) * r.w / 4;
         const cy = y + (i < 2 ? -1 : 1) * halfCenter;
         const labelY = cy + (labelSize * 0.72 - labelGap - readingGap) / 2;
-        text(layer, wheel, cx, labelY, labelSize, '#9e8a64', centerAlign);
         const keys = card.pressure ? ['pressure' + wheel] : [];
         if (card.temperature) keys.push('tyre' + wheel);
-        return keys.map((key, j) => {
+        const readings = keys.map((key, j) => {
             const m = metrics.get(key), font = j ? Math.round(size * 0.66) : size;
             const unitSize = Math.round(font * 0.32), unitWidth = textWidth(m.unit, unitSize);
             const baseline = labelY + labelGap + j * readingGap;
             return {m, baseline, font, x: cx, unitSize, unitWidth, width: r.w / 2 - 20 - unitWidth - 4};
         });
+        text(layer, wheel, cx - (readings[0].unitWidth + 4) / 2, labelY, labelSize, '#9e8a64', centerAlign);
+        return readings;
     });
     return {corners, centered: true};
 }

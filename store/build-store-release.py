@@ -13,7 +13,7 @@ STORE = ROOT / "store/arcade-dashboard"
 OUT = ROOT / "release/out"
 DASH = ROOT / "apps/club-dashboard"
 SETTINGS = ROOT / "apps/club-settings"
-TOOL_VERSION = "0.2.13"
+TOOL_VERSION = "0.2.14"
 SETTINGS_VERSION = "0.2.7"
 BASE = f"https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}"
 

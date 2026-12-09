@@ -371,10 +371,21 @@ for (const mode of ['road', 'sport']) {
     assert(ops.some(op => op[0] === 'card' && op[5] === 10 &&
         JSON.stringify(op[6]) === JSON.stringify([[0, '#0d0c09dc'], [1, '#050504e8']])));
     assert(ops.some(op => op[0] === 'ramp' && op[6][1] === (sport ? '#ff2430' : '#e5b34c')));
-    assert(ops.some(op => op[0] === 'ramp' && op[6][0] === (sport ? '#b81822' : '#b88424')));
-    for (const tint of [skin.low, skin.warn, skin.hot]) {
-        assert(ops.some(op => op[0] === 'panel' && op[5] === 2 && op[6] === tint));
+    const normalBar = ops.find(op => op[0] === 'ramp' && op[6].join() === '#b88424,#ffd27d');
+    assert(normalBar, 'normal bar is champagne gold');
+    if (sport) assert.equal(normalBar[4], 3);
+    for (const tint of ['#8fa1b5', '#ff841a', '#ff2b36']) {
+        const bar = ops.find(op => op[0] === 'panel' && op[5] === 2 && op[6] === tint);
+        assert(bar, 'solid status bar uses ' + tint);
+        if (sport) assert.equal(bar[4], 3);
+        assert(ops.some(op => op[0] === 'fill' && op[2] === bar[2] - 2 &&
+            op[3] === 2 && op[4] === bar[4] + 4 && op[5] === tint), 'matching bar tip');
     }
+    assert(liveText.some(([s, , , , tint]) => s === '45' && tint === '#dce3eb'), 'cold number stays bright');
+    const boostTrack = ops.filter(op => op[0] === 'panel' && op[6] === '#262016').pop();
+    assert(boostTrack, 'warm empty track');
+    assert(ops.some(op => op[0] === 'fill' && op[2] === boostTrack[2] - 2 &&
+        op[3] === 1 && op[4] === boostTrack[4] + 4 && op[5] === '#8a7a58'), 'warm boost zero tick');
     if (sport) assert.deepStrictEqual(ops.filter(op => op[0] === 'quad').slice(0, 3).map(op => op[2]),
         ['#ffd27d', '#b8862b', '#ff1e2d']);
     const layout = config.modes[mode], index = layout.columns.findIndex(card => card.type === 'tyres');
@@ -407,12 +418,15 @@ for (const mode of ['road', 'sport']) {
         labels.forEach(([, x, labelY, labelSize], i) => {
             const top = i < 2 ? r.y : y + mark.h, bottom = i < 2 ? y : r.y + r.h;
             const first = i * rowsPerWheel * 2, lastY = values[first + rowsPerWheel * 2 - 1][2];
+            const primary = bounds(values[first]);
+            const groupX = cx + (i % 2 ? 1 : -1) * r.w / 4;
+            assert(Math.abs((primary.left + primary.right) / 2 - x) < 1, 'label centers over the primary number');
             assert(labelY - labelSize >= top + 16 && lastY <= bottom - 16, 'readings clear the logo halo and card edges');
             assert(Math.abs((labelY - labelSize + lastY) / 2 - (top + bottom) / 2) <= 3, 'readings fill each half evenly');
             for (let j = first; j < first + rowsPerWheel * 2; j += 2) {
                 const [number, unit] = [values[j], values[j + 1]];
                 assert.equal(number[2], unit[2]);
-                assert(Math.abs((bounds(number).left + bounds(unit).right) / 2 - x) < 1, 'number and unit share the label center');
+                assert(Math.abs((bounds(number).left + bounds(unit).right) / 2 - groupX) < 1, 'number and unit stay centered as a group');
             }
         });
     }

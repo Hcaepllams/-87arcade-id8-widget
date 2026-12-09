@@ -9,7 +9,7 @@ const sportStrip = ['#6e101888', crimson, '#6e101888'];
 const roadStrip = ['#1a355488', '#5cb8ff', '#1a355488'];
 const tricolor = [ice, blue, crimson];
 const roadFill = ['#dce6f2', '#ffffff'], sportFill = ['#b81822', '#ff3b45'];
-const roadGoldFill = ['#b88424', '#ffd27d'], sportGoldFill = ['#b81822', '#ff3b45'];
+const roadGoldFill = ['#b88424', '#ffd27d'];
 
 const skins = {
     touge: {id:'touge', text:'#ffffff', low:'#6cc4ff', warn:'#ffb800', hot:'#ff2436', missing:'#a4b0be'},
@@ -23,8 +23,8 @@ const skins = {
         warn: '#ff841a', hot: '#ff2b36', cold: '#dce3eb', missing: '#6b6356', body: '#4a3e2b', inner: '#332b1e',
         outer: '#a6823f', tick: '#d6b267', top: '#0d0c09dc', bottom: '#050504e8', edge: '#8f6d2f88',
         emblem: ['#ffd27d', '#b8862b', '#ff1e2d'], roadStrip: ['#5c431488', '#e5b34c', '#5c431488'],
-        sportStrip: ['#6e101888', '#ff2430', '#6e101888'], roadFill: roadGoldFill, sportFill: sportGoldFill,
-        track: '#171410', trackTick: '#594626', dial: '#090805b8', cross: '#2c2316'},
+        sportStrip: ['#6e101888', '#ff2430', '#6e101888'], roadFill: roadGoldFill, sportFill: roadGoldFill,
+        track: '#262016', trackTick: '#594626', dial: '#090805b8', cross: '#2c2316'},
     cyber: {id: 'cyber', label: '#8cecff', unit: '#ffa3c9', text: '#d7fbff', low: '#3b9eff',
         warn: '#ffc857', hot: '#ff3b5c', cold: '#3b9eff', missing: '#a4b8d0'},
     mecha: {id: 'mecha', label: '#ff9429', unit: '#39ff6e', text: '#ffe8cc', low: '#4cc9ff',
@@ -160,9 +160,11 @@ function bar(cv, x, y, w, h, level, tint, sport, skin = skins.stock, anim) {
         if (!width && anim) return;
         const normal = tint === skin.text || anim && !anim.settle;
         const fill = sport ? skin.sportFill : skin.roadFill;
+        const gold = skin.id === 'stock_gold';
+        const solid = gold && tint === skin.low ? '#8fa1b5' : tint;
         if (normal) cv.rampRect(x, y, width, h, 2, fill, x, w);
-        else cv.roundRect(x, y, width, h, 2, tint);
-        const tip = skin.id === 'stock_gold' ? (normal ? fill[1] : tint) : '#ffffff';
+        else cv.roundRect(x, y, width, h, 2, solid);
+        const tip = gold ? (normal ? fill[1] : solid) : '#ffffff';
         cv.fillRect(x + Math.min(w - 2, Math.max(0, width - 1)), y - 2, 2, h + 4, anim && anim.peak ? skin.hot : tip);
     }
 }
