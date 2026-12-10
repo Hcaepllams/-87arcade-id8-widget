@@ -572,7 +572,7 @@ async function liveHotSwitch() {
     assert.strictEqual(h.data.snapshot('road').iat, null, 'the next normal sample expires after 10 seconds');
 }
 
-async function liveCollisionClear() {
+async function liveRejectCache() {
     for (const outcome of ['tasReject', 'tasError', 'timeout']) {
         const h = await harness({mode: 'live'});
         h.active(); h.tick(0); h.advance(40); h.reply();
@@ -582,11 +582,28 @@ async function liveCollisionClear() {
         h.tick(1560);
         assert.equal(h.sends.length, 2);
         assert.equal(h.data.diagValues.iat.value, 30);
+        let clearCalls = 0;
+        const clearDiag = h.data.clearDiag.bind(h.data);
+        h.data.clearDiag = () => { clearCalls++; clearDiag(); };
         if (outcome === 'tasReject') h.raw(tasReject);
         if (outcome === 'tasError') h.error('TAS_CONNECTION_ERROR');
         if (outcome === 'timeout') h.tick(h.probe.inFlight.deadline);
         assert.equal(h.last('live_sample').out, outcome);
-        assert.deepStrictEqual(h.data.diagValues, {});
+        if (outcome === 'tasReject') {
+            assert.strictEqual(clearCalls, 0);
+            const { code, hex, length, dids, durationMs } = h.last('tasReject');
+            assert.deepStrictEqual({ code, hex, length, dids, durationMs }, {
+                code: '0x25', hex: '00007f3125', length: 5,
+                dids: ['0x580F', '0x586F', '0x4201', '0x5658', '0x4650'], durationMs: 0
+            });
+            h.advance(10040);
+            assert.strictEqual(h.data.snapshot('road').iat, 30);
+            h.advance(10041);
+            assert.strictEqual(h.data.snapshot('road').iat, null);
+        } else {
+            assert.strictEqual(clearCalls, 1);
+            assert.deepStrictEqual(h.data.diagValues, {});
+        }
     }
 }
 
@@ -687,14 +704,14 @@ async function liveCadence() {
         assert(h.probe.inFlight);
         h.raw(tasReject.concat(0));
         assert.strictEqual(h.probe.inFlight, null, 'long TASU rejections end on arrival');
-        assert.strictEqual(wake, gaps[i] < 100 ? gaps[i] : null, 'wake uses the new deadline even when readings are already clear');
+        assert.strictEqual(wake, gaps[i] < 100 ? gaps[i] : null, 'wake uses the new retry deadline');
         h.tick(doneAt);
         h.tick(doneAt + gaps[i] - 1);
         assert.strictEqual(h.sends.length, i + 2, 'the phase-shift gap starts at completion');
         const { reqAt, durMs, gapMs, out, streak } = h.last('live_sample');
         assert.deepStrictEqual({ reqAt, durMs, gapMs, out, streak },
             { reqAt: sendAt, durMs: 3200, gapMs: sendAt - previousDone, out: 'tasReject', streak: i + 1 });
-        assert.strictEqual(h.data.snapshot('sport').iat, null);
+        assert.strictEqual(h.data.snapshot('sport').iat, 30);
         previousDone = doneAt;
         sendAt = doneAt + gaps[i];
     }
@@ -760,13 +777,14 @@ async function liveCollisions() {
         if (outcome === 'tasError') h.error('TAS_CONNECTION_ERROR');
         if (outcome === 'tasReject') h.raw(tasReject);
         assert.strictEqual(h.last('live_sample').out, outcome);
-        assert.strictEqual(wake, outcome === 'timeout' ? null : 25);
-        assert.deepStrictEqual(repaint, missing);
-        assert.deepStrictEqual(readings(), missing);
+        const rejected = outcome === 'tasReject';
+        assert.strictEqual(wake, rejected ? undefined : outcome === 'timeout' ? null : 25);
+        assert.deepStrictEqual(repaint, rejected ? undefined : missing);
+        assert.deepStrictEqual(readings(), rejected ? fresh : missing);
         const { oil, coolant, rpm, boost } = h.data.snapshot('road');
         assert.deepStrictEqual([oil, coolant, rpm, boost], [42, 50, 3000, 0.78]);
         h.tick(outcome === 'timeout' ? 6480 : 505);
-        assert.deepStrictEqual(readings(), missing);
+        assert.deepStrictEqual(readings(), rejected ? fresh : missing);
         h.reply();
         assert.deepStrictEqual(readings(), fresh);
     }
@@ -822,7 +840,7 @@ async function liveSummary() {
     assert.strictEqual(h.last('live_summary').maxOkGapMs, null);
     assert.strictEqual(h.events.filter(e => e.event === 'live_summary').length, 3);
     assert.deepStrictEqual(Array.from(new Set(h.events.map(e => e.event))).sort(),
-        ['coexistence_change', 'gate', 'live_sample', 'live_summary', 'malformed', 'status_change', 'tasError']);
+        ['coexistence_change', 'gate', 'live_sample', 'live_summary', 'malformed', 'status_change', 'tasError', 'tasReject']);
 }
 
 function verifyConfigs() {
@@ -930,7 +948,7 @@ function verifyJsonl() {
     await quietResponses();
     await fallbackAndLoop();
     await liveHotSwitch();
-    await liveCollisionClear();
+    await liveRejectCache();
     await liveWake();
     await liveGrid();
     await liveCadence();

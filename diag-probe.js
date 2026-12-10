@@ -18,7 +18,7 @@ const MIN_LIVE_GAP_MS = 25;
 const coexGaps = [25, 360, 670, 830];
 const { OBD_INTERVAL, validObdInterval } = require('./settings');
 const standardProfile = { mode: 'standard', cadence: 100, ttl: 10000, backoff: false, rejectGaps: [150, 300, 500] };
-const LIVE_EVENTS = new Set(['gate', 'status_change', 'malformed', 'tasError', 'live_sample', 'live_summary', 'coexistence_change']);
+const LIVE_EVENTS = new Set(['gate', 'status_change', 'malformed', 'tasReject', 'tasError', 'live_sample', 'live_summary', 'coexistence_change']);
 const ALTERNATE_DIDS = { 0x586F: 0x4436, 0x5658: 0x58EF };
 const UNSUPPORTED_NRC = new Set(['0x11', '0x12', '0x31']);
 const DID_SPECS = [
@@ -528,7 +528,7 @@ class DiagProbe {
             const gaps = this.liveProfile.rejectGaps;
             this.nextRequest = elapsed + gaps[(this.liveConsecRej - 1) % gaps.length];
             if (this.onLiveFailure) this.onLiveFailure();
-            if (this.data && typeof this.data.clearDiag === 'function') this.data.clearDiag();
+            if (outcome !== 'tasReject' && this.data && typeof this.data.clearDiag === 'function') this.data.clearDiag();
         } else if (outcome === 'ok') {
             const slot = request.anchor + this.liveProfile.cadence;
             const readyAt = elapsed + MIN_LIVE_GAP_MS;

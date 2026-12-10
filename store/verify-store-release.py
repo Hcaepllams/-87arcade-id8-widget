@@ -20,7 +20,7 @@ from skin_terms import TERMS
 
 OUT = ROOT / 'release/out'
 STORE = ROOT / 'store/arcade-dashboard'
-TOOL_VERSION = "0.2.14"
+TOOL_VERSION = "0.2.15"
 SETTINGS_VERSION = "0.2.7"
 RELEASE_URL = f'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}'
 NODE = os.environ.get('NODE8', 'node')
