@@ -6,9 +6,10 @@
 
 | 部分 | 实现 | 职责 |
 | --- | --- | --- |
-| 组件 | 各 App 的 render.js、widget.js、数据模块 | 绘图、数据订阅声明和转换 |
+| 组件 | 各 App 的 render.js、widget.js、数据模块 | 绘图和数据转换 |
 | 共享运行时 | runtime.js | 创建图片图层、识别普通/M 模式、刷新、替换布局、连接和退出 |
-| 统一管理进程 | manager.js、lifecycle.js | 启动所有组件；只建立一份点火状态订阅 |
+| 统一管理进程 | manager.js、lifecycle.js | 启动采集进程和各组件，将电源状态广播给组件 |
+| 遥测采集 | collector.js、telemetry-ipc.js | 订阅车辆数据和电源状态，按可见性运行诊断，通过本地套接字发送带单调时间戳的快照与更新 |
 | 注册 | registry.js | 从 App 描述生成独立菜单入口；稳定分配 target、content、scene |
 | 显示与恢复 | 修改后的 cluster-render | 每个布局记住一个选中组件；协调显示请求；300 毫秒恢复；持久化选择 |
 
@@ -29,19 +30,18 @@ app.json 同时供网页模拟器与车辆框架读取。以 87 Arcade 为例：
 }
 ```
 
-widget.js 提供三个接口：
+widget.js 提供绘图入口和数据对象工厂。
 
 ```js
 const { render } = require('./render');
-const { definitions, VehicleData } = require('./vehicle-data');
+const { VehicleData } = require('./vehicle-data');
 module.exports = {
     render,
-    signals: definitions,
     createData: () => new VehicleData()
 };
 ```
 
-signals 沿用当前组件的声明格式。数据对象提供 receive(field, payload) 和 snapshot(mode)，后者返回给 render(canvas, data)。mode 为 road 或 sport。Canvas 尺寸、图层位置和刷新由 runtime.js 统一设置。组件中无需出现 ClusterRender、focus、点火监听或恢复计时器。
+采集进程读取 club-dashboard/vehicle-data.js 的字段声明。运行时用 resetSamples() 替换快照，用 receive(field, payload, at) 和 receiveDiag(key, value, ttlMs, at) 写入样本，用 clearDiag() 清除诊断值。snapshot(mode) 的结果传给 render(canvas, data)。mode 为 road 或 sport。Canvas 尺寸、图层位置和刷新由 runtime.js 统一设置。组件中无需出现 ClusterRender、focus、点火监听或恢复计时器。
 
 87 Arcade 的 vehicle.js 是兼容旧启动方式的薄入口，WIDGET_RUNTIME 可指定已安装的公共 runtime.js。由 manager.js 启动时直接使用公共入口。
 
@@ -93,9 +93,9 @@ Lifecycle 的 Front 实例只读订阅沿用 v2.3 的实车发现。进程首次
 
 ```sh
 node framework/widgets/check.js
-node apps/club-dashboard/vehicle-layout.test.js
-node apps/club-dashboard/vehicle-data.test.js
-node simulator/tests/check.js
+node framework/widgets/collector.test.js
+node vehicle-layout.test.js
+node vehicle-data.test.js
 make -C idrive-apps/native/cluster-render build/host/dcsm27_port_test
 idrive-apps/native/cluster-render/build/host/dcsm27_port_test
 ```
@@ -112,7 +112,7 @@ cluster-render.patch 基于上游 88e8554b1d81593d85f8095b4f0c38213223990d，包
 
 ## 组件驾驶状态（本地新增，尚未部署）
 
-公共 runtime 向 createData(storage) 提供按组件 ID 隔离的原子文件存储，文件位于 /var/opt/id8-widgets/state/<id>.json。storage 带当前 boot ID。manager 复用已有 Lifecycle 订阅，将电源状态转发给组件的 data.powerState，不新增每组件订阅。
+公共 runtime 向 createData(storage) 提供按组件 ID 隔离的原子文件存储，文件位于 /var/opt/id8-widgets/state/<id>.json。storage 带当前 boot ID。manager 将采集进程收到的电源状态转发给组件的 data.powerState。
 
 87 Arcade 用它保存本轮驾驶 G 值极值的凸包顶点。切换布局或同一次启动内重启组件保留极值轮廓；关机/休眠后下一次 FULL_ON_USER_ON 或 boot ID 改变开始新一轮。欢迎提示或重复 FULL 不清零。新一轮先清除旧加速度缓存，等待新信号。拖影仅保留最近 2 秒，不写入文件；只有极值轮廓扩展或驾驶状态变化时落盘。
 

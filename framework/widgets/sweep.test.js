@@ -2,12 +2,14 @@
 const assert = require('assert'), fs = require('fs'), path = require('path'), vm = require('vm'), EventEmitter = require('events');
 const { sweepDelay, createUploadBudget, UPLOAD_BYTES_PER_SECOND, SWEEP_MS, SWEEP_FRAME_MS } = require('./runtime');
 const { Canvas } = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
-const { VehicleData, definitions } = require('../../vehicle-data');
+const { VehicleData } = require('../../vehicle-data');
 const { defaults } = require('../../settings');
 
 async function launch(ignitionSweep, dual, blockAfterBackground) {
-    let now = 100000, renderer, timer, sweep;
-    const frames = [], fields = {}, uploads = [];
+    let now = 100000, wallOffset = 0, renderer, timer, sweep;
+    const data = new VehicleData(() => now);
+    const frames = [], uploads = [];
+    let message;
     let nextRef = 0;
     class Renderer extends EventEmitter {
         constructor() { super(); renderer = this; this.ready = true; }
@@ -24,18 +26,17 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
     app.env = {CLUB_KIT: '/kit'};
     app.uptime = () => now / 1000;
     app.send = () => {};
-    const kit = {watch: async (iface, instance, members) => { Object.assign(fields, members); return {}; }};
+    const field = (field, value) => message({type: 'field', field, value, tUs: now * 1000});
     const plugin = {
-        signals: definitions,
         backdropSpec: config => dual && config.theme === 'aerogp' ? {x:10,y:20,w:448,h:448,iw:1120,ih:448} : null,
         renderBackdrop: cv => { cv.d.fill(1); return true; },
         supportsSweep: config => config.theme !== 'calibrate',
-        createData: () => new VehicleData(() => now),
+        createData: () => data,
         render(canvas, data, config) { if (dual) canvas.d.fill(config.theme.charCodeAt(0)); frames.push({at: now, intro: data.intro, theme: config && config.theme}); }
     };
     const runtime = vm.runInNewContext('(function(require, module) {' +
         fs.readFileSync(path.join(__dirname, 'runtime.js'), 'utf8') + '\n})', {
-        process: app, console: {log() {}, error(e) { throw e; }}, Buffer, Date: {now: () => now},
+        process: app, console: {log() {}, error(e) { throw e; }}, Buffer, Date: {now: () => now + wallOffset},
         setInterval(fn, ms) { assert.strictEqual(ms, 100); timer = fn; },
         setTimeout(fn, ms) { assert(fn.name === 'beginSweep' || ms <= 40); return sweep = {fn, at: now + ms}; },
         clearTimeout(id) { if (sweep === id) sweep = null; }
@@ -46,7 +47,10 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
         if (name === '/widget/widget.js') return plugin;
         if (name === './state') return {appState() {}};
         if (name === '/kit/canvas') return {Canvas};
-        if (name === '/kit/signals') return kit;
+        if (name === './telemetry-ipc') return {
+            nowUs: () => now * 1000, displayMode: require('./telemetry-ipc').displayMode,
+            connect(handlers) { message = handlers.message; return {send() {}, close() {}}; }
+        };
         if (name.endsWith('/cluster_render_client')) return {ClusterRender: Renderer};
         return require(name);
     }, module);
@@ -56,7 +60,7 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
     config.ignitionSweep = ignitionSweep;
     const update = () => app.emit('message', {type: 'widget-settings', config: JSON.parse(JSON.stringify(config))});
     const show = state => renderer.emit('target', 'widget', state);
-    const mode = () => fields.statusDisplayKombi({statusDisplayInstrumentPackM: 1});
+    const mode = () => field('statusDisplayKombi', {statusDisplayInstrumentPackM: 1});
     const elapsed = ms => {
         const end = now + ms;
         while (sweep && sweep.at <= end) {
@@ -75,12 +79,18 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
     assert(!frames.length, 'waits for the saved preference before first display');
     update();
     return {
+        data, setWallOffset(ms) { wallOffset = ms; },
+        restore(samples) {
+            message({type: 'snapshot', v: 1, fields: samples.map(([field, value, age]) =>
+                ({field, value, tUs: (now - age) * 1000})), diag: [], power: null,
+                mode: {value: 'road', tUs: now * 1000}});
+        },
         config, frames, update, show, elapsed, uploads, wake: () => sweep, drain: () => { renderer.blocked = false; },
         latest: () => frames[frames.length - 1],
         preview: () => app.emit('message', {type: 'widget-sweep'}),
         power: state => app.emit('message', {type: 'power-state', state}),
-        rpm: n => fields.statusEngineSpeed2({actualValueRPMEngineCrankshaft: 4 * n}),
-        engine: statusCombustionEngine => fields.basicDataSet({statusCombustionEngine})
+        rpm: n => field('statusEngineSpeed2', {actualValueRPMEngineCrankshaft: 4 * n}),
+        engine: statusCombustionEngine => field('basicDataSet', {statusCombustionEngine})
     };
 }
 
@@ -165,6 +175,23 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
     assert.strictEqual(ignition.frames.length, belowThreshold);
     ignition.rpm(350);
     assert.strictEqual(ignition.latest().intro, 0, 'RPM fallback detects a qualified stop/start');
+
+    const restored = await launch(true);
+    restored.elapsed(2400);
+    restored.rpm(0);
+    for (const age of [6001, 10]) {
+        restored.restore([['statusEngineSpeed2', {actualValueRPMEngineCrankshaft: 3600}, age]]);
+        assert.strictEqual(restored.data.engine().rpm, age > 6000 ? null : 900);
+        restored.elapsed(100);
+        assert.strictEqual(restored.latest().intro, undefined, 'snapshot is not a new ignition');
+    }
+    restored.rpm(900);
+    assert.strictEqual(restored.latest().intro, undefined, 'first live sample after a running snapshot stays live');
+
+    restored.restore([['statusEngineSpeed2', {actualValueRPMEngineCrankshaft: 3600}, 5990]]);
+    restored.setWallOffset(-86400000);
+    restored.elapsed(11);
+    assert.strictEqual(restored.data.engine().rpm, null, 'wall-clock correction cannot revive expired telemetry');
 
     const blocked = await launch(false, true, true);
     blocked.elapsed(1100);

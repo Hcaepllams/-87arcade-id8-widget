@@ -26,11 +26,11 @@ ROAD（1040 × 608，5 fps）和 SPORT（840 × 528，10 fps）可分别设置 1
 
 ## 中控设置
 
-`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.7`。仪表组件 `arcade-dashboard 0.2.15` 提供 14 款主题，包括原厂黑金（`stock_gold`，OEM Black & Gold）和屏幕标定（`calibrate`）。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
+`cid-settings/` 提供原生 BMW ID8 中控设置应用 `arcade_settings 0.2.7`。仪表组件 `arcade-dashboard 0.2.16` 提供 14 款主题，包括原厂黑金（`stock_gold`，OEM Black & Gold）和屏幕标定（`calibrate`）。启动器使用固定的 87 ARCADE 官方图标，页面左上角显示俱乐部字标。`mgu-render/1` 图形界面按中控屏可用宽度铺满，支持触摸和 CCU 旋钮，也可回退到原生 RHMI 列表。保存后，设置应用通过本地 Unix socket 将配置交给 manager；manager 原子写盘，再通过 IPC 通知仪表重绘，无需重启。构建依赖见[中控设置说明](cid-settings/README.md)。
 
 ## 当前架构
 
-`widget.js` 提供绘图函数、信号声明、数据转换与诊断探针入口。`framework/widgets/runtime.js` 负责连接、仪表模式切换（ROAD 5 fps / SPORT 10 fps）和按横向三分区脏矩形 RGBA 上传。`manager.js` 统一启动已注册组件并转发 `lifecycle.js` 的车辆电源状态。修改后的 cluster-render 统一处理各模式的选择记忆、切换恢复与启动恢复。
+`framework/widgets/manager.js` 启动独立采集进程和已注册的组件。`collector.js` 订阅车辆信号与电源状态，按组件可见性运行诊断探针，通过本地 Unix 套接字向仪表和转速桥接发送带采样时间的快照与更新。manager 通过 `lifecycle.js` 处理点火唤醒并转发电源状态。`widget.js` 提供绘图函数和数据对象，`runtime.js` 负责仪表模式切换（ROAD 5 fps / SPORT 10 fps）和分区上传。修改后的 cluster-render 统一处理各模式的选择记忆、切换恢复与启动恢复。
 
 组件名称为 **87 Arcade**，菜单缩略图使用 `assets/preview.png` 中的完整俱乐部 Logo。`app.json` 同时声明名称、缩略图与组件入口，不是 MGU Store 安装清单。
 
@@ -70,9 +70,11 @@ node vehicle-layout.test.js
 
 ## Store 发布
 
-Store 从 [catalog Release](https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/catalog/catalog.json) 读取目录，安装包作为对应版本 Release 的附件提供。目录源码见 `store/catalog.json`。构建和离线校验使用完整发布工作区，把 `ARCADE_RELEASE_WORKSPACE` 指向该工作区根目录。
+Store 从 [catalog Release](https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/catalog/catalog.json) 读取目录，安装包作为对应版本 Release 的附件提供。目录源码见 `store/catalog.json`，发布和迁移步骤见[发布说明](release/README.md)。构建和离线校验使用完整发布工作区，把 `ARCADE_RELEASE_WORKSPACE` 指向该工作区根目录。
 
 ## 更新记录
+
+- **v0.2.16** 仪表和转速桥接共用一个遥测采集进程。客户端重连时接收带原采样时间的快照，读数仍按实际采样时间过期。
 
 - **v0.2.15** 收到临时 `tasReject` 时，仪表在原有效期内继续显示最近一次成功读取的 OBD 数据，并在诊断日志中记录拒绝码。
 

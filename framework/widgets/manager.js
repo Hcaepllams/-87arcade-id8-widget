@@ -1,14 +1,17 @@
 'use strict';
 const fs = require('fs'), path = require('path'), { fork } = require('child_process');
 const { ClusterRender } = require('/var/opt/cluster-render/current/cluster_render_client');
-const { observe } = require('./lifecycle');
+const { powerObserver } = require('./lifecycle');
 const { createStore, serve } = require('./preferences');
 const appsRoot = path.resolve(process.argv[2]), registry = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
-const kit = process.env.WIDGET_MANAGER_KIT || path.join(__dirname, 'source/javascript/kit');
 const client = new ClusterRender('id8-widget-manager'), children = [], preferenceServers = [];
 const log = { info: console.log, warn: console.error };
-let subscription;
 client.on('error', e => console.error(String(e)));
+const receivePower = powerObserver(client, log,
+    (state, tUs) => children.forEach(child => child.send({type: 'power-state', state, tUs})));
+const collector = fork(path.join(__dirname, 'collector.js'), [appsRoot], {stdio: 'inherit'});
+collector.on('message', msg => { if (msg.type === 'power-state') receivePower(msg.state, msg.tUs); });
+collector.on('exit', () => process.exit(1));
 client.connect();
 for (const id of fs.readdirSync(appsRoot).sort()) {
     if (!Object.prototype.hasOwnProperty.call(registry.widgets, id)) continue;
@@ -34,15 +37,11 @@ function stop() {
     preferenceServers.forEach(server => server.close());
     children.forEach(c => { c.removeAllListeners('exit'); c.kill('SIGTERM'); });
     client.close();
-    if (subscription) subscription.shutdown().then(() => process.exit(0));
-    else process.exit(0);
+    process.exit(0);
 }
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
-process.on('exit', () => children.forEach(c => c.kill('SIGTERM')));
-observe(require(path.join(kit, 'signals')), client, log,
-    state => children.forEach(child => child.send({ type: 'power-state', state }))).then(sub => {
-    subscription = sub;
-    if (sub.error) throw Error(sub.error);
-    log.info('widget-manager: shared power subscription ready');
-}).catch(e => { console.error(e.stack); process.exit(1); });
+process.on('exit', () => {
+    collector.kill('SIGTERM');
+    children.forEach(c => c.kill('SIGTERM'));
+});

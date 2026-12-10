@@ -161,4 +161,14 @@ console.log('PASS: optional SOME/IP subscriptions and scaling, signed steering, 
     now = 10001;
     assert.deepStrictEqual(data.engine(), {rpm: null, combustion: null});
 }
+{
+    const data = new VehicleData(() => 1000);
+    data.powerState('SLEEP_MODE_ALL_OFF', 450);
+    data.powerState('FULL_ON_USER_ON', 500);
+    data.resetSamples();
+    data.receive('statusEngineSpeed2', {actualValueRPMEngineCrankshaft: 4000}, 499);
+    assert.strictEqual(data.engine().rpm, null, 'late socket field from the previous trip');
+    data.receive('statusEngineSpeed2', {actualValueRPMEngineCrankshaft: 4000}, 501);
+    assert.strictEqual(data.engine().rpm, 1000);
+}
 console.log('PASS: numeric and named combustion states, engine speed and expiration');

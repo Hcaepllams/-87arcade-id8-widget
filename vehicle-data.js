@@ -37,6 +37,8 @@ const definitions = [
         ['tank', 'fluidLevelFuelTank', 1, 0, 255, 0, 100],
         ['range', 'range', 1, 0, 4095, 0, 4094]], { optional: true }]
 ];
+const tripFields = new Set(['statusLateralAccelerationMassCenter', 'statusLongitudinalAccelerationMassCenter',
+    'basicDataSet', 'statusEngineSpeed2']);
 const diagRanges = { iat: [-40, 150], oilPressure: [-0.5, 15], fuelRail: [0, 450], gearbox: [-40, 170], boost: [-1, 4] };
 const inRange = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 const expired = (entry, now) => !!entry && now - entry.at > entry.ttl;
@@ -47,19 +49,29 @@ class VehicleData {
         this.values = {};
         this.diagValues = {};
         this.passive = {};
+        this.tripAt = -Infinity;
         this.history = new GHistory(this.clock, storage);
     }
-    powerState(state) {
+    powerState(state, at = this.clock()) {
         if (this.history.powerState(state)) {
+            this.tripAt = at;
             delete this.values.gLat;
             delete this.values.gLong;
             delete this.values.gearbox;
             delete this.values.combustion;
             delete this.values.rpm;
             delete this.passive.gearbox;
+            return true;
         }
     }
-    receive(field, payload) {
+    resetSamples() {
+        this.values = {};
+        this.passive = {};
+        this.diagValues = {};
+    }
+    receive(field, payload, at = this.clock(), sample) {
+        // Parent power IPC can arrive before buffered socket fields from the preceding trip.
+        if (at < this.tripAt && tripFields.has(field)) return;
         const def = definitions.find(d => d[1] === field);
         if (!def) return;
         const options = def[4];
@@ -78,18 +90,19 @@ class VehicleData {
             }
             if (options && options.optional) {
                 const observation = this.passive[key] || (this.passive[key] = { firstRaw: null, everValid: false });
+                if (sample && sample.gearboxEverValid && key === 'gearbox') observation.everValid = true;
                 if (observation.firstRaw === null && Number.isFinite(raw)) observation.firstRaw = raw;
                 if (options.rejectStuckZero && key === 'gearbox' && value === 0 && !observation.everValid) value = null;
                 if (value !== null) observation.everValid = true;
                 observation.raw = Number.isFinite(raw) ? raw : null;
             }
-            this.values[key] = { value, at: this.clock(), ttl: def[2] };
+            this.values[key] = { value, at, ttl: sample && sample.ttlMs !== undefined ? sample.ttlMs : def[2] };
         }
     }
-    receiveDiag(key, value, ttlMs) {
+    receiveDiag(key, value, ttlMs, at = this.clock()) {
         if (!Object.prototype.hasOwnProperty.call(diagRanges, key)) return;
         const [min, max] = diagRanges[key];
-        this.diagValues[key] = { value: inRange(value, min, max) ? value : null, at: this.clock(), ttl: ttlMs || 8000 };
+        this.diagValues[key] = { value: inRange(value, min, max) ? value : null, at, ttl: ttlMs || 8000 };
     }
     clearDiag() {
         if (!Object.keys(this.diagValues).length) return;
@@ -134,4 +147,4 @@ class VehicleData {
         return Object.assign(result, this.history.sample(result.gLat, result.gLong, result.valid));
     }
 }
-module.exports = { definitions, VehicleData };
+module.exports = { definitions, VehicleData, tripFields };

@@ -20,7 +20,7 @@ from skin_terms import TERMS
 
 OUT = ROOT / 'release/out'
 STORE = ROOT / 'store/arcade-dashboard'
-TOOL_VERSION = "0.2.15"
+TOOL_VERSION = "0.2.16"
 SETTINGS_VERSION = "0.2.7"
 RELEASE_URL = f'https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}'
 NODE = os.environ.get('NODE8', 'node')
@@ -97,7 +97,7 @@ def main():
     for locale in ('zh-CN', 'zh-Hans'):
         assert entries[0]['texts'][locale]['description'] == '显示车辆数据，提供十四款仪表主题，含屏幕标定。'
     assert [c['releaseNotes'] for c in entries] == [
-        '新增原厂黑金主题。原厂风格和原厂黑金共用 BMW 原车氛围灯颜色。默认开启八项颜色阈值，并提高多款主题的提醒颜色对比度。',
+        '仪表和转速桥接共用独立遥测采集进程。',
         '主题列表新增原厂黑金，颜色阈值页可单独关闭默认开启的提醒。',
     ]
     js("""const compare = require(process.argv[1]).compareVersions;
@@ -167,6 +167,28 @@ def main():
             expected.add('units/' + name)
         assert expected == {str(f.relative_to(tool)) for f in tool.rglob('*') if f.is_file()}
         payload = tool / 'files'
+        framework = payload / 'framework'
+        bridge = ROOT / 'private/nrf52840-rpm-bridge/mgu'
+        for script in framework.glob('*.js'):
+            assert sha(script) == sha(ROOT / 'framework/widgets' / script.name), script
+        for name in ('collector.js', 'telemetry-ipc.js'):
+            assert (framework / name).stat().st_mode & 0o7777 == 0o644
+        assert sha(tool / 'units/arcade-dashboard.service') == 'b93120b31c160304d93baec5c2b3a0d7f4984bc8af985c8bf107de9d2a36ab38'
+        assert sha(payload / 'run-dashboard.sh') == '012a8da00ff9d0951ad74c2f7c0669a6a3d3577abe4198457c0fe441ffb21b82'
+        assert sha(framework / 'telemetry-ipc.js') == sha(bridge / 'telemetry-ipc.js')
+        js("""const assert = require('assert'), ipc = require(process.argv[1]);
+        delete process.env.ID8_TELEMETRY_SOCKET;
+        assert.strictEqual(ipc.socketPath(), '/var/opt/id8-widgets/state/arcade-telemetry/vehicle.sock');
+        process.env.ID8_TELEMETRY_SOCKET = '/test.sock'; assert.strictEqual(ipc.socketPath(), '/test.sock');""",
+           framework / 'telemetry-ipc.js')
+        for script in (framework / 'manager.js', framework / 'runtime.js', bridge / 'mgu-rpm-feeder.js',
+                       payload / 'apps/club-dashboard/widget.js'):
+            assert not re.search(r"someip|['\"][^'\"]*signals['\"]", script.read_text(), re.I), script
+        for script in (framework / 'collector.js', framework / 'runtime.js', bridge / 'mgu-rpm-feeder.js'):
+            assert "require('./telemetry-ipc')" in script.read_text(), script
+        for script in (bridge / 'mgu-rpm-feeder.js', bridge / 'telemetry-ipc.js'):
+            run(NODE, '--check', script)
+        print('PASS shared telemetry socket, collector isolation, framework mirrors and pinned service/launcher hashes')
         dashboard = ROOT / 'apps/club-dashboard'
         packaged = payload / 'apps/club-dashboard'
         for pattern in ('*.js', 'someip-manifest.json', 'someipInterfaces/*.json',

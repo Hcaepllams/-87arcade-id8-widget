@@ -131,6 +131,7 @@ class AmbientLight {
 
     observe(value, source) {
         if (this.stopped || !value) return false;
+        if (this.onStatus) this.onStatus(value);
         const mode = value.statusModeAmbientePanoramicRoofInteriorLighting;
         if (typeof mode !== 'number') return false;
         const summary = {

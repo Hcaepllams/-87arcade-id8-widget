@@ -1,6 +1,7 @@
 'use strict';
-// Shared vehicle runner for widget rendering, signal subscriptions and optional probes.
+// Vehicle widget rendering and cluster IPC.
 const path = require('path');
+const ipc = require('./telemetry-ipc');
 const { appState } = require('./state');
 
 const SWEEP_MS = 1200;
@@ -262,37 +263,28 @@ function run(directory, target) {
     const managedSettings = manifest.preferences && typeof process.send === 'function';
     const kit = process.env.CLUB_KIT || path.join(directory, 'source/javascript/kit');
     const { Canvas } = require(path.join(kit, 'canvas'));
-    const signals = require(path.join(kit, 'signals'));
     const { ClusterRender } = require('/var/opt/cluster-render/current/cluster_render_client');
-    const definitions = plugin.signals;
     const render = plugin.render;
     const layouts = {
         road: { x: 590, y: 176, w: 1040, h: 608 },
         sport: { x: 690, y: 198, w: 840, h: 528 }
     };
-    const data = plugin.createData(appState(manifest.id)), subscriptions = [], log = { info: console.log, warn: console.error };
+    const telemetryMs = () => ipc.nowUs() / 1000;
+    const data = plugin.createData(appState(manifest.id), telemetryMs), log = { info: console.log, warn: console.error };
     let settings, sleeping = false;
     let introStarted = false, introAt = null, startupSweep = false, lastIgnition = -Infinity;
     let sweepTimer, sweepWake, opening = null, prewarm = null, generation = 0;
     let ignition = createIgnitionDetector();
     const theme = config => config && config.theme || 'stock';
-    const probe = plugin.createDiagProbe && plugin.createDiagProbe(data, signals, log);
-    const ambientLight = plugin.createAmbientLight && plugin.createAmbientLight(signals, log);
     process.on('message', message => {
         if (message.type === 'widget-settings') {
             const changed = theme(settings) !== theme(message.config);
             settings = message.config;
-            if (ambientLight) ambientLight.update(settings);
+            sendControl();
             if (changed && backdrop) dropBackdrop(backdrop.ref);
             if (changed && plugin.activate) plugin.activate(settings);
             if (!introStarted) startFirstSweep();
             else if (changed) prepareSweep();
-            if (probe) {
-                probe.setCoexistence(!!(settings && settings.obdCoexistence), settings && settings.obdIntervalMs);
-                clearTimeout(probeWake);
-                probeWake = null;
-                tickProbe();
-            }
             renderFrame();
             return;
         }
@@ -303,30 +295,30 @@ function run(directory, target) {
             }
             return;
         }
-        if (message.type !== 'power-state') return;
-        const asleep = /SHUTDOWN|OFF|SLEEP/i.test(message.state);
+        if (message.type === 'power-state') applyPower(message.state, message.tUs);
+    });
+    let powerAt = -Infinity;
+    function applyPower(state, tUs, restoring) {
+        if (tUs !== undefined && tUs <= powerAt) return;
+        if (tUs !== undefined) powerAt = tUs;
+        const asleep = /SHUTDOWN|OFF|SLEEP/i.test(state);
         if (asleep && !sleeping) {
             introStarted = false;
             endSweep();
             ignition = createIgnitionDetector();
         }
         sleeping = asleep;
-        if (data.powerState) data.powerState(message.state);
-        if (probe) probe.setPowerState(message.state);
+        if (data.powerState) data.powerState(state, tUs === undefined ? undefined : tUs / 1000);
+        if (restoring) return;
         if (asleep && feed) updateCarplay();
         if (!asleep && startFirstSweep()) renderFrame();
-    });
-    if (probe) {
-        data.onDiagCleared = renderFrame;
-        probe.onLiveFailure = scheduleProbeWake;
-        process.on('disconnect', () => probe.setPowerState(null));
     }
     const cr = new ClusterRender(manifest.id);
     const budget = createUploadBudget((ref, rects, pixels) =>
         (!cr.blocked || backdrop && !rects) && cr.pixels(ref, rects, pixels), Date.now);
     let mode = null, modeAt = 0, current = null, pending = null, stopping = false, skipRoadTick = false;
     let backdrop = null;
-    let probeWake = null, targetShown = false;
+    let targetShown = false;
     const feed = plugin.carplayViewport && manifest.target === 'widget' ? carplayFeed(target, closeCarplay, renderFrame) : null;
     cr.on('error', e => console.error(String(e)));
     cr.on('ready', () => {
@@ -339,14 +331,14 @@ function run(directory, target) {
         if (t !== target) return;
         targetShown = state === 'shown';
         if (!targetShown && opening) endSweep();
-        if (probe) probe.setVisible(state === 'shown');
+        sendControl();
         if (startFirstSweep()) renderFrame();
         if (feed) updateCarplay();
     });
     cr.on('disconnected', () => {
         targetShown = false;
         if (opening) endSweep();
-        if (probe) probe.setVisible(false);
+        sendControl();
         if (feed) updateCarplay();
     });
     function dropPending() {
@@ -375,75 +367,58 @@ function run(directory, target) {
         log.warn(op + ' ' + ref + ': ' + reason);
         dropPending();
     });
-    cr.connect();
-    async function watch(iface, instance, fields, optional, pollMs) {
-        try {
-            const sub = await signals.watch(iface, instance, fields, log, pollMs === undefined ? undefined : { pollMs });
-            subscriptions.push(sub);
-            if (sub.error) throw Error(sub.error);
-            if (optional && sub.available === false) log.warn(iface + ': provider currently unavailable');
-            return sub;
-        } catch (e) {
-            if (!optional) throw e;
-            log.warn(iface + ': ' + e.message);
-        }
+    function control() {
+        return {type: 'control', shown: targetShown, theme: theme(settings),
+            ambientLightSync: !!(settings && settings.ambientLightSync),
+            obdCoexistence: !!(settings && settings.obdCoexistence),
+            obdIntervalMs: settings && settings.obdIntervalMs};
     }
-    async function start() {
-        const byInterface = {};
-        for (const [iface, field, , , options] of definitions) {
-            const optional = !!(options && options.optional);
-            const group = byInterface[iface] || (byInterface[iface] = { fields: {}, optional });
-            group.optional = group.optional && optional;
-            group.fields[field] = v => {
-                data.receive(field, v);
-                if ((field === 'statusEngineSpeed2' || field === 'basicDataSet') && checkIgnition()) renderFrame();
-            };
-        }
-        const vehicle = 'de.bmw.infotainment.vehicle.Vehicle2';
-        const vehicleSignals = byInterface[vehicle];
-        delete byInterface[vehicle];
-        const vehicleFields = Object.assign({}, vehicleSignals && vehicleSignals.fields, {
-            statusDisplayKombi: v => {
-                const n = v && v.statusDisplayInstrumentPackM;
-                const now = Date.now(), wasStale = now - modeAt > 6000;
-                const previous = mode;
-                if (n !== 0 && n !== 'KEINE_AENDERUNG') {
-                    mode = n === 1 || n === 'STANDARD_VIEW' ? 'road' : n === 2 || n === 3 || n === 'M_VIEW' || n === 'M_VIEW_PLUS' ? 'sport' : null;
+    function sendControl() { telemetry.send(control()); }
+    const telemetry = ipc.connect({
+        open: send => send(control()),
+        message(msg) {
+            if (msg.type === 'snapshot' && msg.v === 1) {
+                data.resetSamples();
+                mode = msg.mode && msg.mode.value;
+                modeAt = msg.mode ? msg.mode.tUs / 1000 : 0;
+                if (msg.power) applyPower(msg.power.value, msg.power.tUs, true);
+                for (const sample of msg.fields)
+                    data.receive(sample.field, sample.value, sample.tUs / 1000, sample);
+                for (const sample of msg.diag) data.receiveDiag(sample.key, sample.value, sample.ttlMs, sample.tUs / 1000);
+                // Establish one complete engine baseline without replaying historical ignition edges.
+                if (data.engine) ignition(data.engine(), Date.now());
+                renderFrame();
+            } else if (msg.type === 'field') {
+                if (msg.field === 'statusDisplayKombi') {
+                    const next = ipc.displayMode(mode, msg.value);
+                    const redraw = next !== mode || next && telemetryMs() - modeAt > 6000;
+                    mode = next;
+                    modeAt = msg.tUs / 1000;
+                    if (redraw) renderFrame();
+                } else if (msg.field === 'powerStateDetailed') applyPower(msg.value, msg.tUs);
+                else {
+                    data.receive(msg.field, msg.value, msg.tUs / 1000);
+                    if ((msg.field === 'statusEngineSpeed2' || msg.field === 'basicDataSet') && checkIgnition()) renderFrame();
                 }
-                modeAt = now;
-                if (mode !== previous || (mode && wasStale)) renderFrame();
-            }
-        });
-        await watch(vehicle, '1', vehicleFields, false, 2000);
-        for (const iface of Object.keys(byInterface)) {
-            const { fields, optional } = byInterface[iface];
-            await watch(iface, '1', fields, optional, /CDS2$/.test(iface) ? 500 : /TPMS$/.test(iface) ? 10000 : 2000);
+            } else if (msg.type === 'diag') data.receiveDiag(msg.key, msg.value, msg.ttlMs, msg.tUs / 1000);
+            else if (msg.type === 'diag-clear') data.clearDiag();
         }
-        if (probe) {
-            await watch('de.bmw.infrastructure.ActivationWireExtDiag', '1', {
-                StatusExtDiag: v => probe.observeStatus('extDiagStatus', v)
-            }, true, 2000);
-            const tasu = await watch('com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu', 'SystemFunctionsInternalTasuInst1', {
-                tasuModeStatus: v => probe.observeStatus('tasuModeStatus', v)
-            }, true);
-            await probe.start(tasu);
-        }
-        console.log('read-only signal subscriptions ready');
-    }
+    });
+    data.onDiagCleared = renderFrame;
+    cr.connect();
     function stop(code) {
         if (stopping) return;
-        stopping = true; clearInterval(timer);
+        stopping = true;
+        clearInterval(timer);
         endSweep();
-        clearTimeout(probeWake); probeWake = null;
-        if (probe) probe.stop();
+        telemetry.close();
         if (feed) {
             targetShown = false;
             updateCarplay();
             feed.stop();
         }
         cr.close();
-        Promise.all(subscriptions.map(s => s.shutdown())).then(() => process.exit(code));
-        setTimeout(() => process.exit(code), 1000);
+        process.exit(code);
     }
     function cancelWake() {
         generation++;
@@ -477,7 +452,7 @@ function run(directory, target) {
         const token = generation, delay = Math.max(0, (opening.at || 0) + sweepDelay(opening.bytes) - Date.now());
         function beginSweep() {
             if (token !== generation) return;
-            if (!targetShown || sleeping || !cr.ready || !mode || Date.now() - modeAt > 6000) return endSweep();
+            if (!targetShown || sleeping || !cr.ready || !mode || telemetryMs() - modeAt > 6000) return endSweep();
             startSweep(Date.now(), startupSweep);
         }
         if (delay) sweepWake = setTimeout(beginSweep, delay);
@@ -503,7 +478,7 @@ function run(directory, target) {
         startupSweep = false;
     }
     function startFirstSweep() {
-        if (!targetShown || sleeping || introStarted || !cr.ready || !mode || Date.now() - modeAt > 6000 ||
+        if (!targetShown || sleeping || introStarted || !cr.ready || !mode || telemetryMs() - modeAt > 6000 ||
             (managedSettings && !settings)) return false;
         introStarted = true;
         if (!settings || settings.ignitionSweep !== false) prepareSweep(true);
@@ -520,7 +495,7 @@ function run(directory, target) {
         return true;
     }
     function updateCarplay() {
-        const visible = Boolean(cr.ready && targetShown && introStarted && !sleeping && mode && Date.now() - modeAt <= 6000);
+        const visible = Boolean(cr.ready && targetShown && introStarted && !sleeping && mode && telemetryMs() - modeAt <= 6000);
         const r = visible && plugin.carplayViewport(mode, settings);
         const rect = r ? {x: layouts[mode].x + r.x, y: layouts[mode].y + r.y, w: r.w, h: r.h} : null;
         const introActive = startupSweep && (!!opening || introAt !== null && Date.now() - introAt < SWEEP_MS);
@@ -543,7 +518,7 @@ function run(directory, target) {
         if (opening) budget.protectThrough(Date.now() + 1000);
         const carplayReady = feed && updateCarplay();
         if (!cr.ready) return;
-        if (!mode || Date.now() - modeAt > 6000) {
+        if (!mode || telemetryMs() - modeAt > 6000) {
             for (const layer of [backdrop, current, pending]) {
                 if (!layer || !layer.visible) continue;
                 layer.visible = false;
@@ -616,23 +591,7 @@ function run(directory, target) {
             skipRoadTick = mode === 'road';
         } catch (e) { console.error(e.stack); stop(1); }
     }
-    function tickProbe() {
-        probe.tick();
-        scheduleProbeWake();
-    }
-    function scheduleProbeWake() {
-        if (typeof probe.nextDueInMs === 'function') {
-            const due = probe.nextDueInMs();
-            if (due !== null && probeWake === null) {
-                probeWake = setTimeout(() => {
-                    probeWake = null;
-                    if (!stopping && probe) tickProbe();
-                }, due);
-            }
-        }
-    }
     const timer = setInterval(() => {
-        if (probe) tickProbe();
         const fired = checkIgnition();
         if (!fired && (introAt !== null || sweepWake)) return;
         if (!fired && !opening && mode === 'road' && skipRoadTick) { skipRoadTick = false; return; }
@@ -640,11 +599,6 @@ function run(directory, target) {
     }, 100);
     process.on('SIGTERM', () => stop(0));
     process.on('SIGINT', () => stop(0));
-    start().catch(e => { console.error(e.stack); stop(1); });
-    if (ambientLight) {
-        subscriptions.push(ambientLight);
-        setImmediate(() => ambientLight.start());
-    }
 
 }
 

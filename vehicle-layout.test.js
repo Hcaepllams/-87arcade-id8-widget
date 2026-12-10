@@ -4,19 +4,19 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const EventEmitter = require('events');
-const { ClusterRender } = require(require('path').join(process.env.IDRIVE_APPS, 'native/cluster-render/js/cluster_render_client'));
-const { initial, ranges, sample, update } = require(require('path').join(process.env.SIMULATOR_DIR, 'profiles.js'));
+const { ClusterRender } = require(path.join(process.env.IDRIVE_APPS, 'native/cluster-render/js/cluster_render_client'));
+const { initial, ranges, sample, update } = require(path.join(process.env.SIMULATOR_DIR, 'profiles.js'));
 const { catalog, defaults, dataCard, tyreCard, geometry } = require('./settings');
 const { Canvas } = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
 const { GHistory } = require('./g-history');
 const widget = require('./widget');
 const {SWEEP_MS, SWEEP_FRAME_MS} = require('./framework/widgets/runtime');
-let tick, modeChanged, client, probe, ambientLight, exitCode, renders = 0;
-let probeWake, feedSocket, feedWake, sweepWake, mainTick;
-let now = 10000, probeNow = 0, fixture, renderedSample;
+let tick, modeChanged, client, reconnectTelemetry, closed, exitCode, renders = 0;
+let feedSocket, feedWake, sweepWake, mainTick;
+let now = 10000, fixture, renderedSample;
 let paint = () => {};
 let sampleData = data => data;
-const watched = new Map(), handlers = {}, warnings = [];
+const controls = [], handlers = {}, warnings = [];
 const offered = new Set();
 let withdrawals = 0;
 class TestClient extends ClusterRender {
@@ -72,46 +72,25 @@ const context = {
         if (name === './state') return { appState: () => ({ boot: 'test', load: () => null, save() {} }) };
         if (name.endsWith('/cluster_render_client')) return { ClusterRender: TestClient };
         if (name.endsWith('/widget.js')) return Object.assign({}, widget, {
-            createData(storage) { return fixture || widget.createData(storage); },
+            createData(storage, clock) { return fixture || widget.createData(storage, clock); },
             render(canvas, sample, settings) {
                 renderedSample = sample;
                 renders++;
                 widget.render(canvas, sampleData(sample), settings);
                 paint(canvas);
-            },
-            createAmbientLight() {
-                return ambientLight = {
-                    start() { this.started = true; },
-                    update(config) { this.config = config; },
-                    shutdown() { this.stopped = true; }
-                };
-            },
-            createDiagProbe() {
-                probe = {
-                    visible: [], power: [], coexistence: [], observed: [], started: false, stopped: false,
-                    setVisible(value) { this.visible.push(value); },
-                    setPowerState(value) { this.power.push(value); },
-                    setCoexistence(enabled, interval) { this.coexistence.push([enabled, interval]); },
-                    observeStatus(key, value) { this.observed.push([key, value]); },
-                    start(subscription) { this.started = subscription; },
-                    stop() { this.stopped = true; },
-                    ticks: 0, due: null,
-                    tick() { this.ticks++; },
-                    nextDueInMs() { return this.due === null ? null : Math.max(0, this.due - probeNow); }
-                };
-                return probe;
             }
         });
-        if (name.endsWith('/signals')) return { watch: async (iface, instance, fields, log, opts) => {
-            watched.set(iface, { instance, fields, opts });
-            if (fields.statusDisplayKombi) modeChanged = fields.statusDisplayKombi;
-            if (fields.statusSwitchDriveDynamicSport2) throw Error('test missing FES config');
-            if (fields.basicDataSet) return { error: 'test BasicDataSet unavailable', shutdown: async () => {} };
-            if (fields.AngleAcceleratorPedal) throw Error('test accelerator pedal unavailable');
-            if (fields.StatusExtDiag) fields.StatusExtDiag({ statusConnectionHSFZ: 1 });
-            if (fields.tasuModeStatus) fields.tasuModeStatus(0);
-            return { shutdown: async () => {} };
-        } };
+        if (name === './telemetry-ipc') return {
+            nowUs: () => now * 1000,
+            displayMode: require('./framework/widgets/telemetry-ipc').displayMode,
+            connect({open, message}) {
+                const send = msg => controls.push(msg);
+                reconnectTelemetry = () => open(send);
+                modeChanged = value => message({type: 'field', field: 'statusDisplayKombi', value, tUs: now * 1000});
+                reconnectTelemetry();
+                return {send, close() { closed = true; }};
+            }
+        };
         if (name.endsWith('/canvas')) return require(require('path').join(process.env.IDRIVE7_APPS, 'kit/runtime/canvas'));
         return name.startsWith('./') ? require(path.join(__dirname, name)) : require(name);
     },
@@ -128,16 +107,10 @@ const context = {
     setTimeout(fn, ms) {
         if (fn.name === 'connect') return feedWake = {fn, ms};
         if (fn.name === 'frame' || fn.name === 'beginSweep') return sweepWake = {fn, at: now + ms};
-        if (ms === 1000) return; // Shutdown deadline.
-        assert(!probeWake, 'at most one probe wake can be pending');
-        return probeWake = { fn, ms };
+        throw Error('unexpected render timeout ' + ms);
     },
     clearTimeout(timer) {
-        if (!timer || timer === feedWake) return;
-        if (timer === sweepWake) { sweepWake = undefined; return; }
-        if (timer.fn.name === 'frame' || timer.fn.name === 'beginSweep') return;
-        assert.strictEqual(timer, probeWake);
-        probeWake = undefined;
+        if (timer && timer === sweepWake) sweepWake = undefined;
     }
 };
 function advanceSweep() {
@@ -279,7 +252,8 @@ function advanceSweep() {
     }
     const preferences = require('./settings').defaults();
     handlers.message({type: 'widget-settings', config: preferences});
-    assert.strictEqual(ambientLight.config, preferences);
+    assert.strictEqual(controls[controls.length - 1].theme, preferences.theme);
+    assert.strictEqual(controls[controls.length - 1].ambientLightSync, preferences.ambientLightSync);
     const configuredFrame = client.uploads[client.uploads.length - 1];
     assert(!configuredFrame.data.equals(replacement.data), 'settings IPC immediately changes the real widget output');
     const savedShape = client.layers.get(configuredFrame.ref);
@@ -301,62 +275,28 @@ function advanceSweep() {
     }
     for (const interval of [240, 1080, 1560, 2400]) {
         handlers.message({type: 'widget-settings', config: Object.assign({}, preferences, {obdCoexistence: true, obdIntervalMs: interval})});
-        assert.deepStrictEqual(probe.coexistence.pop(), [true, interval]);
+        const control = controls.pop();
+        assert.deepStrictEqual([control.obdCoexistence, control.obdIntervalMs], [true, interval]);
     }
     handlers.message({type: 'widget-settings', config: undefined});
-    assert.deepStrictEqual(probe.coexistence.pop(), [false, undefined]);
+    assert.strictEqual(controls.pop().obdCoexistence, false);
     sampleData = data => data;
 
-    await new Promise(setImmediate);
-    assert(probe.started);
-    assert(ambientLight.started, 'ambient status observation starts independently of the settings');
-    assert(warnings.some(w => w.includes('missing FES')) && warnings.some(w => w.includes('BasicDataSet unavailable')));
-    assert(warnings.some(w => w.includes('accelerator pedal unavailable')), 'missing new optional provider leaves the existing probe active');
-    assert(watched.has('de.bmw.infotainment.vehicle.CDS') && watched.has('de.bmw.infotainment.vehicle.TPMS'));
-    const cds = watched.get('de.bmw.infotainment.vehicle.CDS').fields;
-    assert(cds.statusEngineTemperature && cds.statusEngineSpeed2 && cds.statusBattery2);
-    const vehicle = watched.get('de.bmw.infotainment.vehicle.Vehicle2').fields;
-    assert(vehicle.statusCarSpeed2 && vehicle.statusDisplayKombi, 'mode and speed share the Vehicle2 proxy');
-    assert(watched.get('de.bmw.chassis.SteeringAngle').fields.ActualSteeringAngleDriver);
-    assert(watched.get('de.bmw.infrastructure.EnvironmentalInformation').fields.ExteriorTemperature);
-    assert(watched.get('de.bmw.infotainment.KombiIF').fields.statusRangeTankStatus);
-    const tasu = watched.get('com.harman.infotainment.systemfunctions.tasu.tasu.InternalTasu');
-    assert.strictEqual(tasu.instance, 'SystemFunctionsInternalTasuInst1');
-    assert.strictEqual(tasu.opts, undefined, 'TASU keeps its subscription without polling');
-    assert.strictEqual(watched.get('de.bmw.infrastructure.ActivationWireExtDiag').opts.pollMs, 2000);
-    assert.deepStrictEqual(probe.observed, [['extDiagStatus', { statusConnectionHSFZ: 1 }], ['tasuModeStatus', 0]]);
+    controls.length = 0;
     client.emit('target', 'widget1', 'shown');
     client.emit('target', 'widget', 'shown');
     client.emit('target', 'widget', 'offered');
     client.emit('target', 'widget', 'shown');
     client.emit('disconnected');
-    assert.deepStrictEqual(probe.visible, [false, false, true, false, true, false], 'only this target in shown state enables the probe');
+    assert.deepStrictEqual(controls.map(c => c.shown), [true, false, true, false], 'only this target in shown state enables the probe');
     handlers.message({ type: 'power-state', state: 'FULL_ON_USER_ON' });
     handlers.message({ type: 'power-state', state: 'SHUTDOWN_MODE_USER_OFF' });
     handlers.message({ type: 'power-state', state: 'FULL_ON_USER_ON' });
-    handlers.disconnect();
-    assert.deepStrictEqual(probe.power, ['FULL_ON_USER_ON', 'SHUTDOWN_MODE_USER_OFF', 'FULL_ON_USER_ON', null]);
-    tick();
-    assert.strictEqual(probeWake, undefined, 'an idle probe schedules no wake');
-    probeNow = 0;
-    probe.due = 25;
-    probe.onLiveFailure();
-    const wake = probeWake;
-    assert.strictEqual(wake.ms, 25, 'a diagnostic failure arms the wake before the next main tick');
-    tick();
-    assert.strictEqual(probeWake, wake);
-    probeWake = undefined;
-    const beforeWake = { ticks: probe.ticks, renders };
-    probeNow = 15;
-    wake.fn();
-    assert.strictEqual(probe.ticks, beforeWake.ticks + 1);
-    assert.strictEqual(renders, beforeWake.renders, 'a probe wake does not render');
-    assert.strictEqual(probeWake.ms, 10, 'wake callback renews the remaining sub-100ms deadline');
+    client.emit('target', 'widget', 'shown');
+    reconnectTelemetry();
+    assert.deepStrictEqual(controls.pop(), controls.pop(), 'connect resends current visibility and settings');
     handlers.SIGTERM();
-    assert.strictEqual(probeWake, undefined, 'shutdown cancels the pending wake');
-    assert(probe.stopped);
-    assert(ambientLight.stopped);
-    for (let i = 0; i < 20 && exitCode === undefined; i++) await Promise.resolve();
+    assert(closed);
     assert.strictEqual(exitCode, 0);
 
     modeChanged = null;
@@ -631,6 +571,6 @@ function advanceSweep() {
     assert(!client.layers.has(bg[0]));
     handlers.SIGTERM();
     console.log('PASS: CarPlay absolute layouts, intro, stale revision, waiting/offline, move, mode switch, visibility, disconnect and reconnect');
-    console.log('PASS: expanded ROAD/SPORT geometry and cadence, cold-start layer continuity, reconnect full frames, dirty RGBA, bandwidth, refusal recovery, subscriptions, IPC gate and probe wake');
+    console.log('PASS: expanded ROAD/SPORT geometry and cadence, cold-start layer continuity, reconnect full frames, dirty RGBA, bandwidth, refusal recovery, telemetry control and reconnect');
     console.log('SPORT peak one-second upload: ' + (peakBytes / 1024).toFixed(1) + ' KiB/s (limit 5500 KiB/s)');
 })().catch(e => { console.error(e); process.exitCode = 1; });

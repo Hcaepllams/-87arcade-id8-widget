@@ -13,7 +13,7 @@ STORE = ROOT / "store/arcade-dashboard"
 OUT = ROOT / "release/out"
 DASH = ROOT / "apps/club-dashboard"
 SETTINGS = ROOT / "apps/club-settings"
-TOOL_VERSION = "0.2.15"
+TOOL_VERSION = "0.2.16"
 SETTINGS_VERSION = "0.2.7"
 BASE = f"https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v{TOOL_VERSION}"
 
@@ -37,7 +37,7 @@ def tool():
         dest.chmod(int(mode, 8))
         files.append(dict(path=path, mode=mode))
 
-    for name in ("lifecycle", "manager", "preferences", "registry", "runtime", "state"):
+    for name in ("collector", "telemetry-ipc", "lifecycle", "manager", "preferences", "registry", "runtime", "state"):
         include("framework/" + name + ".js", ROOT / "framework/widgets" / (name + ".js"))
     for src in sorted(DASH.iterdir()):
         if src.suffix in (".json", ".js") and not src.name.endswith(".test.js"):
@@ -69,7 +69,7 @@ def tool():
     meta = dict(id="arcade-dashboard", kind="tool", version=TOOL_VERSION, mguHmi=["ID8"],
                 requires={"mgu-deploy": "0.7.0", "cluster-render": "0.5.10"}, uninstallable=True,
                 title="87 Arcade Cluster", description="Vehicle readings and fourteen cluster themes, including a screen calibration target.",
-                releaseNotes="新增原厂黑金主题。原厂风格和原厂黑金共用 BMW 原车氛围灯颜色。默认开启八项颜色阈值，并提高多款主题的提醒颜色对比度。")
+                releaseNotes="仪表和转速桥接共用独立遥测采集进程。")
     names = ["arcade-dashboard", "arcade-carplay-feed"]
     units = [name + ".service" for name in names]
     write_json(STORE / "component.json", dict(meta, files=files, units=[dict(name=u) for u in units],

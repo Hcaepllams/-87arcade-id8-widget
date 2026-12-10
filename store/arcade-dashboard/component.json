@@ -1,0 +1,720 @@
+{
+  "id": "arcade-dashboard",
+  "kind": "tool",
+  "version": "0.2.16",
+  "mguHmi": [
+    "ID8"
+  ],
+  "requires": {
+    "mgu-deploy": "0.7.0",
+    "cluster-render": "0.5.10"
+  },
+  "uninstallable": true,
+  "title": "87 Arcade Cluster",
+  "description": "Vehicle readings and fourteen cluster themes, including a screen calibration target.",
+  "releaseNotes": "仪表和转速桥接共用独立遥测采集进程。",
+  "files": [
+    {
+      "path": "framework/collector.js",
+      "mode": "0644"
+    },
+    {
+      "path": "framework/telemetry-ipc.js",
+      "mode": "0644"
+    },
+    {
+      "path": "framework/lifecycle.js",
+      "mode": "0644"
+    },
+    {
+      "path": "framework/manager.js",
+      "mode": "0644"
+    },
+    {
+      "path": "framework/preferences.js",
+      "mode": "0644"
+    },
+    {
+      "path": "framework/registry.js",
+      "mode": "0644"
+    },
+    {
+      "path": "framework/runtime.js",
+      "mode": "0644"
+    },
+    {
+      "path": "framework/state.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/aerogp-font.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/aerogp-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/ambient-light.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/app.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/bayshore-font.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/bayshore-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/calibrate-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/cluster-draw.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/configured-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/cyber-font.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/cyber-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/diag-probe.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/font-draw.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/frame-font.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/frame-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/g-history.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/hero-scene.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/jdm-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/mecha-font.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/mecha-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/settings.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someip-manifest.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/themes.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/touge-font.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/touge-render.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/vehicle-data.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/vehicle.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/widget.js",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/com_harman_infotainment_systemfunctions_tasu_tasu_InternalTasu.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_chassis_SteeringAngle.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_KombiIF.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_drivingexcitement_FES.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_lifecycle_lifecycle_Lifecycle.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_misc_ComfortFunctionIuK.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_vehicle_CDS.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_vehicle_CDS2.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_vehicle_TPMS.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infotainment_vehicle_Vehicle2.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infrastructure_ActivationWireExtDiag.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infrastructure_EnvironmentalInformation.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_infrastructure_analytics_BasicDataSet.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/someipInterfaces/de_bmw_powertrain_AcceleratorPedal.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/preview.png",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/logo.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/logo.rgba",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/aerogp-label.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/arcade-label.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/arcade-num.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/bayshore-label.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/cyber-label.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/frame-label.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/mecha-label.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/fonts/touge-label.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-backdrop.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/hero-sizes.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-00-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-00-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-02-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-02-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-road-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-sport-bg.json",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/aerogp-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/bayshore-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/cyber-tunnel-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-78-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-uni-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/frame-zero-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-00-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-00-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-00-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-00-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-02-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-02-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-02-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-02-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/mecha-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-backdrop.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-road-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-road-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-road-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-sport-bg.factory.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-sport-bg.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "apps/club-dashboard/assets/themes/touge-sport-car.rgba.z",
+      "mode": "0644"
+    },
+    {
+      "path": "kit/canvas.js",
+      "mode": "0644"
+    },
+    {
+      "path": "kit/fonts.js",
+      "mode": "0644"
+    },
+    {
+      "path": "kit/i18n.js",
+      "mode": "0644"
+    },
+    {
+      "path": "kit/locale.json",
+      "mode": "0644"
+    },
+    {
+      "path": "kit/signals.js",
+      "mode": "0644"
+    },
+    {
+      "path": "kit/LICENSE",
+      "mode": "0644"
+    },
+    {
+      "path": "carplay/build/arcade-carplay-feed",
+      "mode": "0755"
+    },
+    {
+      "path": "carplay/guidance-stream.js",
+      "mode": "0755"
+    },
+    {
+      "path": "carplay/start-arcade-carplay-feed.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "run-dashboard.sh",
+      "mode": "0755"
+    },
+    {
+      "path": "registry.json",
+      "mode": "0644"
+    },
+    {
+      "path": "cluster-render.d/arcade87.conf",
+      "mode": "0644"
+    }
+  ],
+  "units": [
+    {
+      "name": "arcade-dashboard.service"
+    },
+    {
+      "name": "arcade-carplay-feed.service"
+    }
+  ],
+  "enable": [
+    {
+      "unit": "arcade-dashboard.service",
+      "target": "multi-user.target"
+    },
+    {
+      "unit": "arcade-carplay-feed.service",
+      "target": "multi-user.target"
+    }
+  ],
+  "recmgr": [
+    "arcade-dashboard",
+    "arcade-carplay-feed"
+  ],
+  "restart": [
+    "arcade-dashboard.service",
+    "arcade-carplay-feed.service"
+  ]
+}
