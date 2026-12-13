@@ -209,7 +209,8 @@ for (const mode of ['road', 'sport']) {
         gEnvelope:[{lat:0,long:1.4}, {lat:1.4,long:0}, {lat:0,long:-1.4}]});
     render(chart.cv, data, validate(config));
     const circle = chart.ops.find(op => op[0] === 'arc' && op[7] === '#7a869c');
-    const [, cx, cy, , radius] = circle;
+    const [, cx, cy, inner, outer] = circle;
+    const radius = (inner + outer) / 2;
     const total = chart.liveText.find(([s, x, , size]) => s === '1.40g' && x === cx && size >= 36);
     const r = geometry(mode, layout)[1], directions = chart.liveText.filter(([s, , , size]) => s.endsWith('g') && size === 14);
     assert.equal(directions.length, 4);
@@ -219,6 +220,18 @@ for (const mode of ['road', 'sport']) {
     }
     assert(bounds(directions[0]).bottom < cy - radius);
     assert(bounds(directions[1]).top > cy + radius);
+    if (mode === 'sport') {
+        assert.deepStrictEqual(geometry(mode, layout).map(({x, w}) => [layouts.sport.x + x, w]),
+            [[744, 221], [975, 310], [1295, 223]]);
+        assert(Math.abs(radius - 96.91) < 0.01);
+        const left = bounds(directions[2]), right = bounds(directions[3]);
+        assert(directions[2][0] === '0.00g' && directions[3][0] === '0.00g');
+        assert(left.left - r.x >= 9 - 1e-6 && r.x + r.w - right.right >= 9 - 1e-6);
+        assert(cx - radius - left.right >= 15.99 && right.left - cx - radius >= 15.99);
+        const zero = trace(mode);
+        render(zero.cv, Object.assign({}, data, {gLong:0, gLat:0}), validate(config));
+        assert(zero.liveText.some(([s, x, , size, , opts]) => s === '0.00g' && x === cx && size === 38 && opts.align === 'center'));
+    }
     assert(bounds(total).top > bounds(directions[1]).bottom && bounds(total).top > cy + radius + 15,
         'total G clears the outer ring, envelope, point halo and bottom direction');
     assert.equal(chart.ops.filter(op => op[0] === 'line' && op[6] === '#aab6ca').length, 4, 'four cardinal notches');
@@ -513,7 +526,8 @@ for (const mode of ['road', 'sport']) {
     render(cv, data, config);
     // Check the approved sprite against the actual composited pixels, including dark glass.
     const {w:bodyW,h:bodyH,d:body} = require('./hero-scene').hero('cyber',mode);
-    const {scan} = require('./cyber-render').compose(new Canvas(cv.w,cv.h),mode,layout,{},'cyber').plans[0];
+    const [tyres, , bank] = require('./cyber-render').compose(new Canvas(cv.w,cv.h),mode,layout,{},'cyber').plans;
+    const {scan} = tyres;
     assert.strictEqual(bodyH, sport ? 246 : 322);
     for (let y=0; y<bodyH; y++) for (let x=0; x<bodyW; x++) {
         const src=(y*bodyW+x)*4;
@@ -530,26 +544,23 @@ for (const mode of ['road', 'sport']) {
         assert.deepStrictEqual(liveText, readings, 'Cyber VFD readings follow live data only');
         assert(header(cv.d).equals(header(steady)), 'the whole header stays static');
         if (intro === .48) {
-            // Count lit runs through every blade, independent of column layout and bar pitch.
-            const bars = new Set();
-            for (let y = 0; y < cv.h; y++) {
-                let lit = false, runs = 0;
-                for (let x = Math.floor(cv.w * .68); x < cv.w; x++) {
+            assert.strictEqual(bank.readings.length, metrics.length);
+            for (const {level} of bank.readings) {
+                assert.strictEqual(level.length, 16);
+                for (const {points} of level) {
+                    const x = Math.floor(points.reduce((sum, p) => sum + p[0], 0) / 4);
+                    const y = Math.floor((points[0][1] + points[1][1]) / 2);
                     const off = (y * cv.w + x) * 4;
-                    const bright = Math.max(cv.d[off], cv.d[off + 1], cv.d[off + 2]) > 200;
-                    if (bright && !lit) runs++;
-                    lit = bright;
+                    assert(Math.max(cv.d[off], cv.d[off + 1], cv.d[off + 2]) > 200);
                 }
-                if (runs === 16) bars.add(y);
             }
-            assert.strictEqual(Array.from(bars).filter(y => !bars.has(y - 1)).length, metrics.length);
         }
     }
     render(cv, Object.assign({}, data, {rpm: 3050}), config);
     assert(Buffer.from(cv.d).equals(Buffer.from(steady)), 'RPM alone does not alter the cockpit');
     const cutX = 1534, cutY = 730;
     if (sport) for (let y = 0; y < cv.h; y++) for (let x = 0; x < cv.w; x++) {
-        if (cv.d[(y * cv.w + x) * 4 + 3]) assert(x + 690 < cutX && y + 198 < cutY);
+        if (cv.d[(y * cv.w + x) * 4 + 3]) assert(x + layouts.sport.x < cutX && y + layouts.sport.y < cutY);
     }
     for (const columns of [
         [{type:'carplay'}],

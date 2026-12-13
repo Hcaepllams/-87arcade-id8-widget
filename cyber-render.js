@@ -2,7 +2,7 @@
 const {releaseFont} = require('./font-draw');
 const heroScene = require('./hero-scene');
 const style = require('./cluster-draw');
-const {catalog, capacity} = require('./settings');
+const {catalog, capacity, sportLeft} = require('./settings');
 const {number, label, labelWidth} = require('./cyber-font');
 
 const catalogByKey = new Map(catalog.map(m => [m.key, m]));
@@ -16,7 +16,7 @@ const fmt = (value, decimals) => Number.isFinite(value) ? value.toFixed(decimals
 
 function sections(mode, layout) {
     const sport = mode === 'sport', count = layout.columns.length;
-    const x0 = sport ? 20 : 29, w = (sport ? 840 : 1040) - 2 * x0;
+    const x0 = sport ? sportLeft : 29, w = (sport ? 820 : 1011) - x0;
     const y = sport ? 72 : 94, h = (sport ? 504 : 582) - y;
     const order = layout.columns.map((_, i) => i);
     // The complete cockpit has dedicated positions; custom combinations keep their configured order.
@@ -137,7 +137,7 @@ function tyreBay(cv, r, card, sport, car) {
         label(cv, wheel, sx, top + 15, font, cyan, 'center');
         const readings = keys.map((m, j) => {
             const dy = top + 19 + (j + 1) * row;
-            label(cv, m.unit, sx, dy, sport ? 8 : 10, pink, 'center');
+            label(cv, m.unit, sx, dy, sport ? 8 : 10, pink, 'center', podWidth);
             return {m, x: sx, align: 'center', y: dy - (sport ? 11 : 14),
                 size: sport ? 24 : 40, limit: space};
         });

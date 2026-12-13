@@ -1,11 +1,12 @@
 'use strict';
 const {text} = require('./font-draw');
+const {sportLeft} = require('./settings');
 
 const yellow = '#FFEE00', cyan = '#00EEFF', magenta = '#FF00FF', white = '#FFFFFF';
 const colors = ['#FF0000', '#FF8800', yellow, '#00FF44', cyan, magenta, white];
 const areas = {
     road: {x:590, y:176, w:1040, h:608, safeX:14, safeY:94},
-    sport: {x:690, y:198, w:840, h:528, safeX:12, safeY:72}
+    sport: {x:690, y:198, w:840, h:528, safeX:sportLeft, safeY:72}
 };
 
 function corners(cv, x, y, w, h, length, stroke, color) {
@@ -69,7 +70,7 @@ function render(cv, mode) {
         const r=areas[mode];
         cv.clear();
         dashed(cv,0,0,r.w,r.h,white);
-        dashed(cv,r.safeX,r.safeY,r.w-2*r.safeX,r.h-r.safeY,cyan);
+        dashed(cv,r.safeX,r.safeY,r.w-r.safeX-(mode === 'sport' ? 12 : r.safeX),r.h-r.safeY,cyan);
         corners(cv,0,0,r.w,r.h,32,2,magenta);
         cross(cv,1120-r.x,448-r.y,60,2,magenta);
         const x=r.safeX+14, y=r.h-66;

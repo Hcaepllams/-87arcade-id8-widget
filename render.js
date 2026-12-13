@@ -4,7 +4,7 @@
 const fs = require('fs');
 const style = require('./cluster-draw');
 const path = require('path');
-const { thresholdCatalog } = require('./settings');
+const { sportLeft, thresholdCatalog } = require('./settings');
 const { GHistory } = require('./g-history');
 const { text, textWidth } = require('./font-draw');
 // Keep the navigation clearance transparent in both placements.
@@ -250,11 +250,11 @@ const layouts = {
         mark: [220, 462, 520], statusY: 582
     },
     sport: {
-        panels: [[12, 72, 232, 448], [254, 72, 332, 448], [596, 72, 232, 448]],
-        wheelX: [72, 184], wheelY: [164, 314], guideY: 239,
+        panels: [[sportLeft, 72, 232, 448], [296, 72, 290, 448], [596, 72, 232, 448]],
+        wheelX: [114, 226], wheelY: [164, 314], guideY: 239,
         pressureSize: 40, pressureUnit: 15, pressureGap: 4, tyreSize: 26, tyreOffset: 32,
         power: { left: 610, right: 814, top: 84, row: 59, gap: 14, size: 38, unitSize: 15, labelSize: 16, showBars: false },
-        mark: [162, 420, 128], statusY: 512
+        mark: [162, 420, 170], statusY: 512
     }
 };
 
@@ -285,8 +285,8 @@ function powertrain(cv, data, { left, right, top, row, gap = 0, size, unitSize, 
     });
 }
 
-const gx = 420, gy = 246, r = 114;
-const scaleText = ['1g', gx + 40, gy - 72, 15, '#93afc7', {}];
+const gx = 441, gy = 246, r = 93;
+const scaleText = ['1g', gx + 0.4 * r, gy - 0.65 * r, 15, '#93afc7', {}];
 
 function gDirection(cv, value, x, y, align, size, skin) {
     const live = Number.isFinite(value);

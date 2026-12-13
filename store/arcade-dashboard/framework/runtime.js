@@ -3,6 +3,7 @@
 const path = require('path');
 const ipc = require('./telemetry-ipc');
 const { appState } = require('./state');
+const { powerSleeping } = require('./lifecycle');
 
 const SWEEP_MS = 1200;
 const SWEEP_FRAME_MS = 35;
@@ -153,10 +154,21 @@ function uploadFrame(layer, sendPixels) {
     return true;
 }
 
-function backdropSpec(plugin, config) {
-    if (plugin.backdropSpec) return plugin.backdropSpec(config);
+function backdropSpec(plugin, config, mode) {
+    if (plugin.backdropSpec) return plugin.backdropSpec(config, mode);
     const size = plugin.backdropSize && plugin.backdropSize(config);
     return size && {x: 0, y: 0, w: 2240, h: 896, iw: size.w, ih: size.h};
+}
+
+function reuseBackdrop(cr, layer, spec, theme) {
+    if (!layer || !spec || layer.theme !== theme || layer.spec.iw !== spec.iw || layer.spec.ih !== spec.ih) return false;
+    const {x, y, w, h} = spec;
+    if (x !== layer.spec.x || y !== layer.spec.y || w !== layer.spec.w || h !== layer.spec.h) {
+        cr.set(layer.ref, {x, y, w, h});
+        layer.spec = spec;
+        layer.cutout = undefined;
+    }
+    return true;
 }
 
 function sweepDelay(bytes) {
@@ -271,7 +283,8 @@ function run(directory, target) {
     };
     const telemetryMs = () => ipc.nowUs() / 1000;
     const data = plugin.createData(appState(manifest.id), telemetryMs), log = { info: console.log, warn: console.error };
-    let settings, sleeping = false;
+    let settings, sleeping;
+    const powerReady = () => sleeping === false;
     let introStarted = false, introAt = null, startupSweep = false, lastIgnition = -Infinity;
     let sweepTimer, sweepWake, opening = null, prewarm = null, generation = 0;
     let ignition = createIgnitionDetector();
@@ -289,7 +302,7 @@ function run(directory, target) {
             return;
         }
         if (message.type === 'widget-sweep') {
-            if (targetShown && !sleeping) {
+            if (targetShown && powerReady()) {
                 startSweep();
                 renderFrame();
             }
@@ -299,19 +312,24 @@ function run(directory, target) {
     });
     let powerAt = -Infinity;
     function applyPower(state, tUs, restoring) {
+        const asleep = powerSleeping(state);
+        if (asleep === undefined) return;
         if (tUs !== undefined && tUs <= powerAt) return;
         if (tUs !== undefined) powerAt = tUs;
-        const asleep = /SHUTDOWN|OFF|SLEEP/i.test(state);
-        if (asleep && !sleeping) {
+        const changed = asleep !== sleeping;
+        sleeping = asleep;
+        if (changed && asleep) {
+            hideLayers();
             introStarted = false;
+            prewarm = null;
             endSweep();
             ignition = createIgnitionDetector();
         }
-        sleeping = asleep;
+        if (changed) sendControl();
         if (data.powerState) data.powerState(state, tUs === undefined ? undefined : tUs / 1000);
         if (restoring) return;
         if (asleep && feed) updateCarplay();
-        if (!asleep && startFirstSweep()) renderFrame();
+        if (!asleep && (changed || startFirstSweep())) renderFrame();
     }
     const cr = new ClusterRender(manifest.id);
     const budget = createUploadBudget((ref, rects, pixels) =>
@@ -368,7 +386,7 @@ function run(directory, target) {
         dropPending();
     });
     function control() {
-        return {type: 'control', shown: targetShown, theme: theme(settings),
+        return {type: 'control', shown: targetShown && powerReady(), theme: theme(settings),
             ambientLightSync: !!(settings && settings.ambientLightSync),
             obdCoexistence: !!(settings && settings.obdCoexistence),
             obdIntervalMs: settings && settings.obdIntervalMs};
@@ -427,7 +445,7 @@ function run(directory, target) {
     }
     function prepareSweep(startup) {
         endSweep();
-        if (!targetShown || sleeping || plugin.supportsSweep && !plugin.supportsSweep(settings)) return;
+        if (!targetShown || !powerReady() || plugin.supportsSweep && !plugin.supportsSweep(settings)) return;
         startupSweep = !!startup;
         opening = startup && prewarm && prewarm.mode === mode && prewarm.theme === theme(settings)
             ? prewarm : {bytes: 0};
@@ -452,7 +470,7 @@ function run(directory, target) {
         const token = generation, delay = Math.max(0, (opening.at || 0) + sweepDelay(opening.bytes) - Date.now());
         function beginSweep() {
             if (token !== generation) return;
-            if (!targetShown || sleeping || !cr.ready || !mode || telemetryMs() - modeAt > 6000) return endSweep();
+            if (!targetShown || !powerReady() || !cr.ready || !mode || telemetryMs() - modeAt > 6000) return endSweep();
             startSweep(Date.now(), startupSweep);
         }
         if (delay) sweepWake = setTimeout(beginSweep, delay);
@@ -478,7 +496,7 @@ function run(directory, target) {
         startupSweep = false;
     }
     function startFirstSweep() {
-        if (!targetShown || sleeping || introStarted || !cr.ready || !mode || telemetryMs() - modeAt > 6000 ||
+        if (!targetShown || !powerReady() || introStarted || !cr.ready || !mode || telemetryMs() - modeAt > 6000 ||
             (managedSettings && !settings)) return false;
         introStarted = true;
         if (!settings || settings.ignitionSweep !== false) prepareSweep(true);
@@ -486,7 +504,7 @@ function run(directory, target) {
         return true;
     }
     function checkIgnition() {
-        if (!data.engine || sleeping) return false;
+        if (!data.engine || !powerReady()) return false;
         const now = Date.now();
         if (!ignition(data.engine(), now) || opening || now - lastIgnition < 15000 ||
             !targetShown || (managedSettings && !settings) || (settings && settings.ignitionSweep === false)) return false;
@@ -495,7 +513,7 @@ function run(directory, target) {
         return true;
     }
     function updateCarplay() {
-        const visible = Boolean(cr.ready && targetShown && introStarted && !sleeping && mode && telemetryMs() - modeAt <= 6000);
+        const visible = Boolean(cr.ready && targetShown && introStarted && powerReady() && mode && telemetryMs() - modeAt <= 6000);
         const r = visible && plugin.carplayViewport(mode, settings);
         const rect = r ? {x: layouts[mode].x + r.x, y: layouts[mode].y + r.y, w: r.w, h: r.h} : null;
         const introActive = startupSweep && (!!opening || introAt !== null && Date.now() - introAt < SWEEP_MS);
@@ -512,28 +530,32 @@ function run(directory, target) {
             uploadFrame(layer, budget.send);
         }
     }
+    function hideLayers() {
+        for (const layer of [backdrop, current, pending]) {
+            if (layer && layer.visible) {
+                layer.visible = false;
+                cr.set(layer.ref, {visible: false});
+            }
+        }
+    }
     function renderFrame() {
         if (stopping || (managedSettings && !settings)) return;
         startFirstSweep();
         if (opening) budget.protectThrough(Date.now() + 1000);
         const carplayReady = feed && updateCarplay();
-        if (!cr.ready) return;
+        if (!cr.ready || !powerReady()) return;
         if (!mode || telemetryMs() - modeAt > 6000) {
-            for (const layer of [backdrop, current, pending]) {
-                if (!layer || !layer.visible) continue;
-                layer.visible = false;
-                cr.set(layer.ref, { visible: false });
-            }
+            hideLayers();
             return;
         }
         const transparentTop = plugin.frameTop ? plugin.frameTop(settings, mode) : plugin.transparentTop || 0;
-        const size = backdropSpec(plugin, settings);
+        const size = backdropSpec(plugin, settings, mode);
         const backdropTheme = size ? theme(settings) : null;
         const matches = layer => layer && layer.mode === mode && layer.transparentTop === transparentTop && layer.backdropTheme === backdropTheme;
         if (matches(current) && pending && !matches(pending)) dropPending();
         let layer = pending || current, backdropReady = true;
         try {
-            if (backdrop && (backdrop.theme !== backdropTheme || JSON.stringify(backdrop.spec) !== JSON.stringify(size))) {
+            if (backdrop && !reuseBackdrop(cr, backdrop, size, backdropTheme)) {
                 cr.drop(backdrop.ref);
                 backdrop = null;
             }
@@ -541,7 +563,7 @@ function run(directory, target) {
                 if (!backdrop) {
                     const canvas = new Canvas(size.iw, size.ih);
                     if (!plugin.renderBackdrop(canvas, settings, mode)) return;
-                    const ref = cr.image(Object.assign({target, z: 0, fps: 1, klass: 'content', prewarm: true}, size));
+                    const ref = cr.image(Object.assign({target, z: 0, fps: 1, klass: 'content', prewarm: true, remember: true}, size));
                     if (!ref) return;
                     backdrop = {ref, spec: size, canvas, clean: Buffer.from(canvas.d), theme: backdropTheme, visible: true};
                 }
@@ -558,7 +580,7 @@ function run(directory, target) {
                 const r = layouts[mode];
                 const height = r.h - transparentTop;
                 const ref = cr.image({target, z: size ? 1 : 0, x: r.x, y: r.y + transparentTop, w: r.w, h: height,
-                    iw: r.w, ih: height, klass: 'content', fps: 30, prewarm: true});
+                    iw: r.w, ih: height, klass: 'content', fps: 30, prewarm: true, remember: true});
                 if (!ref) return;
                 layer = pending = {ref, mode, backdropTheme, transparentTop, canvas: new Canvas(r.w, r.h), prevPixels: null, visible: true};
                 // image() assigns a local ref before the server accepts the layer.
@@ -576,7 +598,7 @@ function run(directory, target) {
                 frame = Object.assign({}, frame, {intro: Math.min(1, (now - introAt) / SWEEP_MS)});
                 if (frame.intro < 1) budget.protectThrough(now + 1000);
             }
-            if (opening || !introStarted && !sleeping && (!settings || settings.ignitionSweep !== false)) {
+            if (opening || !introStarted && (!settings || settings.ignitionSweep !== false)) {
                 frame = Object.assign({}, frame, {intro: 0});
             }
             if (plugin.hasAmbient && plugin.hasAmbient(settings)) frame = Object.assign({}, frame, {ambientMs: process.uptime() * 1000});
@@ -622,5 +644,5 @@ function sweepClock(start, draw, done, clock = Date.now) {
     return () => clearTimeout(timer);
 }
 
-module.exports = { backdropSpec, sweepDelay, updateBackdrop, run, uploadFrame, createUploadBudget, sweepClock, SWEEP_MS, SWEEP_FRAME_MS, UPLOAD_BYTES_PER_SECOND };
+module.exports = { backdropSpec, reuseBackdrop, sweepDelay, updateBackdrop, run, uploadFrame, createUploadBudget, sweepClock, SWEEP_MS, SWEEP_FRAME_MS, UPLOAD_BYTES_PER_SECOND };
 if (require.main === module) run(path.resolve(process.argv[2]), process.argv[3]);

@@ -3,7 +3,7 @@ const {releaseFont} = require('./font-draw');
 const zlib = require('zlib');
 const heroScene = require('./hero-scene');
 const style = require('./cluster-draw');
-const {catalog, capacity} = require('./settings');
+const {catalog, capacity, sportLeft} = require('./settings');
 const {number, label} = require('./mecha-font');
 const {themeFor, unitPalettes} = require('./themes');
 const metrics = new Map(catalog.map(m => [m.key,m]));
@@ -12,13 +12,13 @@ const fmt = (v,n) => Number.isFinite(v) ? v.toFixed(n) : '--';
 
 function sections(mode,layout) {
     const sport = mode === 'sport', width = sport ? 840 : 1040;
-    const inset = sport ? 12 : 19, gap = sport ? 7 : 14;
+    const left = sport ? sportLeft + 1 : 19, right = sport ? 12 : 19, gap = sport ? 7 : 14;
     const weights = layout.columns.map((card,i) => (card.type === 'tyres' ? 1.14 : 1) +
         (i === layout.primary ? .12 : 0));
-    const sum = weights.reduce((a,b) => a+b), room = width-2*inset-gap*(weights.length-1);
-    let x = inset;
+    const sum = weights.reduce((a,b) => a+b), room = width-left-right-gap*(weights.length-1);
+    let x = left;
     return weights.map((n,i) => {
-        const w = i === weights.length-1 ? width-inset-x : Math.round(room*n/sum);
+        const w = i === weights.length-1 ? width-right-x : Math.round(room*n/sum);
         const r = {x,w,y:sport ? 74 : 98,h:sport ? 438 : 488};
         x += w+gap;
         return r;

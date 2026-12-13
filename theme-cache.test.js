@@ -115,9 +115,14 @@ for (const theme of THEMES.filter(t=>!isOem(t) && t.id!=='calibrate')) for (cons
     const field=['touge','bayshore'].includes(theme.id)?'plan':'plans';
     const plans=meta.factory.scene?meta.factory.scene.plans:meta.factory.plans;
     draw(mode);
-    assert.strictEqual(scenes()[0][slot][field],plans);
+    if(mode==='road') assert.strictEqual(scenes()[0][slot][field],plans);
+    else assert.notStrictEqual(scenes()[0][slot][field],plans);
     const staticPixels=Buffer.from(scenes()[0][slot].base);
     const expected=Buffer.from(canvas[mode].d);
+    if(mode==='sport') for(let y=72;y<canvas[mode].h;y++) {
+        const row=4*y*canvas[mode].w;
+        assert(!expected.subarray(row,row+4*54).some(Boolean),theme.id+' Sport leaves the KOMBI lamp area clear');
+    }
     layout.columns[0].saved={};
     draw(mode);
     assert.notStrictEqual(scenes()[0][slot][field],plans);
@@ -125,4 +130,4 @@ for (const theme of THEMES.filter(t=>!isOem(t) && t.id!=='calibrate')) for (cons
     assert(expected.equals(Buffer.from(canvas[mode].d)),theme.id+' '+mode+' factory pixels');
     delete layout.columns[0].saved;
 }
-console.log('PASS: ' + THEMES.length + ' themes release their RGBA roots, warm ROAD/SPORT reuse, and factory/compose pixels match');
+console.log('PASS: ' + THEMES.length + ' themes release RGBA buffers, reuse warm scenes, and render equivalent settings identically');

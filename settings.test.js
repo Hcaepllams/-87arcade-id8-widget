@@ -7,6 +7,11 @@ const { Menu } = require('./cid-settings/src/menu');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'arcade-settings-')), file = path.join(dir,'settings.json'), sock = path.join(dir,'settings.sock');
 (async()=>{
     const initial = schema.defaults(); schema.validate(initial);
+    assert.deepStrictEqual(schema.geometry('sport', initial.modes.sport), [
+        {x:54, y:72, w:221, h:438},
+        {x:285, y:72, w:310, h:438},
+        {x:605, y:72, w:223, h:438}
+    ]);
     assert.equal(initial.version, 2);
     assert.strictEqual(initial.obdCoexistence, false);
     assert.strictEqual(initial.ambientLightSync, false);

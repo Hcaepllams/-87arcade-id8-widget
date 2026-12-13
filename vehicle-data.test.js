@@ -1,6 +1,9 @@
 'use strict';
 const assert = require('assert');
 const { VehicleData, definitions } = require('./vehicle-data');
+const path = require('path');
+const releaseDashboard = path.join(process.env.ARCADE_RELEASE_WORKSPACE, 'apps/club-dashboard');
+const { proxies } = require(path.join(releaseDashboard, 'someip-manifest.json'));
 let now = 1000;
 const data = new VehicleData(() => now);
 assert.equal(data.snapshot('road').valid, false);
@@ -107,6 +110,10 @@ const extra = [
 for (const [key, field, member, raw, expected, invalid, qualifier] of extra) {
     const def = definitions.find(d => d[1] === field), options = def[4];
     assert(options.optional);
+    assert.equal(proxies[def[0]].attributes[field], options.subscriptionOnly ? 's' : 'rs');
+    const config = require(path.join(releaseDashboard, 'someipInterfaces', def[0].replace(/\./g, '_') + '.json'));
+    assert(config.fields[field].event, field);
+    assert.equal(!!config.fields[field].getter, !options.subscriptionOnly, field);
     assert.strictEqual(passive.snapshot('road')[key], null, key);
     const sample = value => qualifier ? {[member]:value, [qualifier]:1} : {[member]:value};
     passive.receive(field, sample(invalid));
@@ -114,13 +121,14 @@ for (const [key, field, member, raw, expected, invalid, qualifier] of extra) {
     passive.receive(field, sample(raw));
     assert(Math.abs(passive.snapshot('road')[key] - expected) < 1e-9, key);
     if (qualifier) {
-        const valid = options.validQualifiers;
-        const invalidQualifiers = [0, 255].filter(value => valid.indexOf(value) < 0);
-        for (const value of invalidQualifiers.concat([undefined])) {
+        const enums = config.fields[field].schema.e.find(m => m.n === qualifier).e;
+        const invalidQualifiers = Object.keys(enums).filter(name => !name.startsWith('SIGNALWERT_IST_GUELTIG'));
+        for (const value of invalidQualifiers.concat(invalidQualifiers.map(name => enums[name]), undefined)) {
             passive.receive(field, {[member]:raw, [qualifier]:value});
             assert.strictEqual(passive.snapshot('road')[key], null, key + ' qualifier ' + value);
         }
-        for (const value of valid) {
+        const valid = Object.keys(enums).filter(name => name.startsWith('SIGNALWERT_IST_GUELTIG'));
+        for (const value of valid.concat(valid.map(name => enums[name]))) {
             passive.receive(field, {[member]:raw, [qualifier]:value});
             assert(Math.abs(passive.snapshot('road')[key] - expected) < 1e-9, key + ' qualifier ' + value);
         }
@@ -172,3 +180,46 @@ console.log('PASS: optional SOME/IP subscriptions and scaling, signed steering, 
     assert.strictEqual(data.engine().rpm, 1000);
 }
 console.log('PASS: numeric and named combustion states, engine speed and expiration');
+
+{
+    let t = 0;
+    const data = new VehicleData(() => t);
+    const sport = (lat, lon, at) => data.receive('statusSwitchDriveDynamicSport2',
+        {displayLateralAcceleration: lat, displayLongitudinalAcceleration: lon, displayBoostPressure: 80}, at);
+    const axes = () => { const s = data.snapshot('sport'); return [s.gLat, s.gLong]; };
+    for (const [lat, lon, expected] of [[200, 200, [0, 0]], [225, 200, [-0.25, 0]],
+        [175, 200, [0.25, 0]], [200, 250, [0, 0.5]], [200, 150, [0, -0.5]]]) {
+        sport(lat, lon);
+        assert.deepStrictEqual(axes(), expected);
+    }
+    sport(4095, 220);
+    sport(230, 4095);
+    assert.deepStrictEqual(axes(), [0, -0.5], 'discard either invalid axis without replacing the valid pair');
+    t = 1999;
+    sport(4095, 4095);
+    t = 2001;
+    assert.deepStrictEqual(axes(), [null, null], 'invalid pairs cannot extend G freshness');
+    assert.strictEqual(data.snapshot('sport').boost, 0.8);
+
+    data.receive('statusLateralAccelerationMassCenter', {lateralAccelerationCentreOfGravity: 32750});
+    t += 500;
+    data.receive('statusLongitudinalAccelerationMassCenter', {longitudinalAccelerationCentreOfGravity: 32000});
+    const primary = axes();
+    assert(primary[0] > 0 && primary[1] < 0);
+    t += 1500;
+    sport(240, 250);
+    assert.deepStrictEqual(axes(), primary, 'both CDS2 axes are still fresh at the 2 s boundary');
+    t++;
+    assert.deepStrictEqual(axes(), [-0.4, 0.5], 'switch the whole vector when a single primary axis expires');
+    data.receive('statusLateralAccelerationMassCenter', {lateralAccelerationCentreOfGravity: 32750});
+    assert.deepStrictEqual(axes(), primary, 'CDS2 takes priority again');
+
+    data.powerState('SHUTDOWN_MODE_USER_OFF');
+    data.powerState('FULL_ON_USER_ON');
+    sport(240, 250, t - 1);
+    assert.deepStrictEqual(axes(), [null, null], 'discard buffered FES from the previous trip');
+    sport(225, 225);
+    data.resetSamples();
+    assert.deepStrictEqual(axes(), [null, null], 'telemetry reconnect clears fallback samples');
+}
+console.log('PASS: OEM G directions, invalid pair discard, CDS2 priority and expiry, trip and snapshot reset');

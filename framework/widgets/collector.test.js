@@ -4,11 +4,15 @@ const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const os = require('os');
+const vm = require('vm');
 const ipc = require('./telemetry-ipc');
 const {fork, spawnSync} = require('child_process');
 const EventEmitter = require('events');
 const {VehicleData, definitions} = require('../../vehicle-data');
 const {start} = require('./collector');
+const releaseWorkspace = process.env.ARCADE_RELEASE_WORKSPACE;
+const releaseApps = path.join(releaseWorkspace, 'apps');
+const feeder = require(path.join(releaseWorkspace, 'private/nrf52840-rpm-bridge/mgu/mgu-rpm-feeder'));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until(check) {
     const deadline = Date.now() + 5000;
@@ -146,7 +150,6 @@ function renderer() {
 }
 
 function feederChild() {
-    const feeder = require(path.join(process.env.ARCADE_RELEASE_WORKSPACE, 'private/nrf52840-rpm-bridge/mgu/mgu-rpm-feeder'));
     const data = feeder.telemetry(noop);
     const client = feeder.connectTelemetry({
         resetSamples() { data.resetSamples(); process.send({type: 'snapshot'}); },
@@ -205,6 +208,77 @@ async function snapshot() {
     });
 }
 
+async function testFesPolling() {
+    const native = nativeFixture(), watch = native.signals.watch;
+    const g = 'statusSwitchDriveDynamicSport2', torque = 'statusActualValueTorque2';
+    const requests = new Map([[g, []], [torque, []]]), events = new Map();
+    let tick;
+    const proxy = {
+        init: async () => {},
+        isAvailable: () => true,
+        subscribe({name, onReceive}) { events.set(name, onReceive); },
+        getValue(field, timeout) {
+            assert.strictEqual(timeout, 3000);
+            return new Promise(resolve => requests.get(field).push(resolve));
+        }
+    };
+    const file = require.resolve(path.join(process.env.IDRIVE7_APPS, 'kit/runtime/signals'));
+    const context = {module: {exports: {}}, __dirname: path.dirname(file), setImmediate,
+        setInterval(fn, ms) { assert.strictEqual(ms, 500); tick = fn; },
+        require(name) {
+            if (name === 'someip') return {buildProxy: async () => proxy};
+            if (name === 'fs') return {readFileSync: file => fs.readFileSync(
+                path.join(releaseApps, 'club-dashboard/someipInterfaces', path.basename(file)))};
+            return require(name);
+        }};
+    vm.runInNewContext(fs.readFileSync(file, 'utf8'), context);
+    native.signals.watch = (iface, ...args) => iface.endsWith('.FES') ?
+        context.module.exports.watch(iface, ...args) : watch(iface, ...args);
+    const close = await start(releaseApps, native.signals, noop);
+    const sample = (lat, long) => ({displayLateralAcceleration: lat, displayLongitudinalAcceleration: long});
+    const power = native.fields.powerStateDetailed;
+    const flush = () => new Promise(setImmediate);
+    const poll = async () => { tick(); await flush(); };
+    const latest = async field => (await snapshot()).fields.find(sample => sample.field === field);
+
+    assert.strictEqual((await snapshot()).power, null);
+    power('WELCOME_SCREEN');
+    power('SIGNAL_INVALID');
+    assert.strictEqual((await snapshot()).power.value, 'WELCOME_SCREEN');
+    power('FULL_ON_USER_ON');
+
+    requests.get(torque)[0]({actualValueTorqueCrankshaft: 2200});
+    await flush();
+    await poll();
+    await poll();
+    assert.strictEqual(requests.get(g).length, 1, 'slow FES getter stays single flight');
+    assert.strictEqual(requests.get(torque).length, 2, 'torque keeps polling independently');
+    events.get(g)(sample(180, 210));
+    const pushed = await latest(g);
+    requests.get(g)[0](sample(50, 370));
+    await flush();
+    assert.deepStrictEqual(await latest(g), pushed, 'late read cannot replace the event or its timestamp');
+
+    await poll();
+    assert.strictEqual(requests.get(g).length, 2);
+    const view = renderer();
+    await until(() => view.data.snapshot().gLat === 0.2);
+    power('SHUTDOWN_MODE_USER_OFF');
+    power('FULL_ON_USER_ON');
+    await until(() => view.data.snapshot().gLat === null);
+    requests.get(g)[1](sample(50, 370));
+    await flush();
+    assert.strictEqual(await latest(g), undefined, 'pre-trip poll cannot repopulate the snapshot');
+    assert.strictEqual(view.data.snapshot().gLat, null);
+    await poll();
+    requests.get(g)[2](sample(190, 220));
+    await until(() => view.data.snapshot().gLat === 0.1);
+    assert.deepStrictEqual(view.data.snapshot().gEnvelope, [{lat: 0, long: 0}, {lat: 0.1, long: 0.2}]);
+    view.close();
+    await close();
+    console.log('PASS FES single flight, event precedence and new-trip G envelope');
+}
+
 async function testCollector(file) {
     const apps = path.dirname(path.dirname(file)), power = [];
     fs.symlinkSync(path.resolve(__dirname, '../..'), path.join(apps, 'club-dashboard'));
@@ -212,7 +286,7 @@ async function testCollector(file) {
     const close = await start(apps, native.signals, msg => power.push(msg));
     for (const [iface, name, , , options] of definitions) {
         assert(native.fields[name]);
-        const expected = options && options.subscriptionOnly ? undefined : /CDS2$/.test(iface) ? 500 : /TPMS$/.test(iface) ? 10000 : 2000;
+        const expected = options && options.subscriptionOnly ? undefined : /\.(CDS2|FES)$/.test(iface) ? 500 : /TPMS$/.test(iface) ? 10000 : 2000;
         assert.deepStrictEqual(native.watches.get(iface), {instance: '1', cadence: expected});
     }
     assert.deepStrictEqual(native.watches.get('de.bmw.infotainment.lifecycle.lifecycle.Lifecycle'), {instance: 'Front', cadence: 2000});
@@ -255,11 +329,15 @@ async function testCollector(file) {
     await until(() => view.data.snapshot().iat === null);
     assert.deepStrictEqual((await snapshot()).diag, []);
 
+    const sportField = 'statusSwitchDriveDynamicSport2';
+    fields[sportField]({displayLateralAcceleration: 220, displayLongitudinalAcceleration: 210});
+    assert((await snapshot()).fields.some(s => s.field === sportField));
     fields.powerStateDetailed('SHUTDOWN_MODE_USER_OFF');
     let count = native.calls.length;
     await delay(300);
     assert.strictEqual(native.calls.length, count);
     fields.powerStateDetailed('FULL_ON_USER_ON');
+    assert(!(await snapshot()).fields.some(s => s.field === sportField));
     await until(() => native.calls.length > count);
     view.close();
     await delay(40);
@@ -311,11 +389,9 @@ async function main() {
         await testFraming(file);
         await testBind(file);
         await testPeers(file);
-        console.log('PASS framing, socket ownership and recovery, per-peer backpressure');
-        if (process.env.ARCADE_RELEASE_WORKSPACE) {
-            await testCollector(file);
-            console.log('PASS renderer and feeder, power, diagnostic clear and reconnect');
-        } else console.log('SKIP: feeder integration requires ARCADE_RELEASE_WORKSPACE');
+        await testCollector(file);
+        await testFesPolling();
+        console.log('PASS framing, socket ownership and recovery, per-peer backpressure, renderer and feeder, power, diagnostic clear and reconnect');
     } finally {
         const dashboard = path.join(tmp, 'club-dashboard');
         if (fs.existsSync(dashboard)) fs.unlinkSync(dashboard);

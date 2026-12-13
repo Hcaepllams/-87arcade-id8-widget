@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('fs'), path=require('path'), zlib=require('zlib');
-const {catalog,capacity}=require('./settings');
+const {catalog,capacity,sportLeft}=require('./settings');
 const {motion,sweepLevel,fraction,tintFor,opacity}=require('./cluster-draw');
 const {number,label}=require('./aerogp-font');
 const {releaseFont}=require('./font-draw');
@@ -8,15 +8,18 @@ const metrics=new Map(catalog.map(m=>[m.key,m]));
 let scenes={};
 const pearl='#F1F6FF', mint='#56E9CC', muted='#A8C3DB', amber='#FFDC3D';
 const spectrum=['#376BF2','#328DFF','#2DE6AF','#FFE041','#FFA231','#FB3450'];
-function screen(meta,layout,i) {
+function screen(meta,mode,layout,i) {
     const names=layout.columns.length===1?['center']:layout.columns.length===2?['left','right']:['left','center','right'];
-    return meta.regions[names[i]].rect;
+    const name=names[i], r=meta.regions[name].rect;
+    if(mode==='road'||name==='right') return r;
+    const shift=sportLeft-meta.regions.left.rect.x;
+    return Object.assign({},r,{x:r.x+shift,w:name==='center'?r.w-shift:r.w});
 }
 function metadata(mode) {return require('./assets/themes/aerogp-'+mode+'-bg.json');}
 function windowRect(r) {
     return {x:r.x+8,y:r.y+8,w:4*Math.floor((r.w-16)/4),h:4*Math.floor((r.h-16)/4)};
 }
-const viewport=(mode,layout,i)=>windowRect(screen(metadata(mode),layout,i));
+const viewport=(mode,layout,i)=>windowRect(screen(metadata(mode),mode,layout,i));
 function powerCurve(cv,rail,level,lit) {
     const count=20, step=rail.w/count;
     for(let i=0;i<count*level;i++) {
@@ -51,7 +54,7 @@ function datum(r) {
     const top=r.y+28, bottom=r.y+r.h-32;
     return [Math.round(r.x+r.w/2),Math.round((top+bottom)/2)-6];
 }
-const chassisDatum=(mode,layout,i)=>datum(screen(metadata(mode),layout,i));
+const chassisDatum=(mode,layout,i)=>datum(screen(metadata(mode),mode,layout,i));
 function tyres(cv,r,card,car) {
     header(cv,r,'GRIP');
     const [x,y]=datum(r);
@@ -118,7 +121,7 @@ function compose(cv,mode,layout,meta) {
     const visor=meta.regions.visor.rect;
     label(cv,'ASURADA',visor.x+visor.w*.11,visor.y+visor.h*.53,Math.min(12,visor.w*.052),pearl);
     return layout.columns.map((card,i)=>{
-        const r=screen(meta,layout,i);
+        const r=screen(meta,mode,layout,i);
         let plan;
         if(card.type==='tyres') plan=tyres(cv,r,card,car);
         else if(card.type==='g') plan={g:attitude(cv,r)};
@@ -134,15 +137,25 @@ function compose(cv,mode,layout,meta) {
 function build(cv,mode,config,key) {
     const stem='./assets/themes/'+config.theme+'-'+mode+'-bg';
     const meta=require(stem+'.json'), layout=config.modes[mode];
-    const factory=JSON.stringify([layout.primary,layout.columns])===meta.factory.key;
+    const factory=mode==='road'&&JSON.stringify([layout.primary,layout.columns])===meta.factory.key;
     const file=stem+(factory?'.factory':'')+'.rgba.z';
     const base=zlib.inflateSync(fs.readFileSync(path.join(__dirname,file)));
     const display=new cv.constructor(cv.w,cv.h);
     display.d.set(base);
     let plans=factory?meta.factory.plans:meta.plans;
-    if(!factory && (JSON.stringify(layout.columns)!==JSON.stringify(meta.columns)||layout.primary!==meta.primary)) {
+    if(!factory && (mode==='sport'||JSON.stringify(layout.columns)!==JSON.stringify(meta.columns)||layout.primary!==meta.primary)) {
         const restore=zlib.inflateSync(Buffer.from(meta.restore,'base64'));
         for(let i=0;i<base.length;i++) display.d[i]^=restore[i];
+        if(mode==='sport') {
+            const {left,center}=meta.regions, shift=sportLeft-left.rect.x;
+            const seam=center.rect.x+Math.floor((center.rect.w-shift)/2);
+            // Move the left seat and shorten the flat middle of the center seat.
+            for(let y=left.rect.y;y<left.rect.y+left.rect.h;y++) {
+                const row=4*y*cv.w;
+                display.d.copyWithin(row+4*sportLeft,row+4*left.rect.x,row+4*seam);
+                display.d.fill(0,row+4*left.rect.x,row+4*sportLeft);
+            }
+        }
         plans=compose(display,mode,layout,meta);
         base.set(display.d);
     }

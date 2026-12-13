@@ -1,6 +1,7 @@
 'use strict';
 const path = require('path');
 const ipc = require('./telemetry-ipc');
+const {powerSleeping} = require('./lifecycle');
 
 async function start(appsRoot, signals, sendPower, log = {info: console.log, warn: console.error}) {
     const app = path.join(appsRoot, 'club-dashboard');
@@ -13,6 +14,8 @@ async function start(appsRoot, signals, sendPower, log = {info: console.log, war
     ttls.set('powerStateDetailed', 10000);
     const fields = new Map(), diag = new Map(), shown = new Set(), subscriptions = [];
     let power = null, mode = null, wake, timer;
+    let tripEpoch = 0;
+    const pollEpoch = field => tripFields.has(field) ? tripEpoch : undefined;
     const probe = process.env.ID8_DIAG_PROBE === '0' ? null : new DiagProbe({
         passiveStatus: () => data.passiveStatus(),
         receiveDiag(key, value, ttlMs) {
@@ -72,7 +75,7 @@ async function start(appsRoot, signals, sendPower, log = {info: console.log, war
         for (const field of Object.keys(handlers)) callbacks[field] = value =>
             handlers[field](value, publish(iface, instance, field, value));
         try {
-            const sub = await signals.watch(iface, instance, callbacks, log, pollMs ? {pollMs} : undefined);
+            const sub = await signals.watch(iface, instance, callbacks, log, pollMs ? {pollMs, pollEpoch} : undefined);
             subscriptions.push(sub);
             if (sub.error) throw Error(sub.error);
             if (optional && sub.available === false) log.warn(iface + ': provider currently unavailable');
@@ -85,8 +88,11 @@ async function start(appsRoot, signals, sendPower, log = {info: console.log, war
 
     await watch('de.bmw.infotainment.lifecycle.lifecycle.Lifecycle', 'Front', {
         powerStateDetailed(value, tUs) {
-            power = {value, tUs, ttlMs: 10000};
-            if (data.powerState(value, tUs / 1000)) tripFields.forEach(field => fields.delete(field));
+            if (powerSleeping(value) !== undefined) power = {value, tUs, ttlMs: 10000};
+            if (data.powerState(value, tUs / 1000)) {
+                tripEpoch++;
+                tripFields.forEach(field => fields.delete(field));
+            }
             if (probe) probe.setPowerState(value);
             sendPower({type: 'power-state', state: value, tUs});
         }
@@ -106,7 +112,7 @@ async function start(appsRoot, signals, sendPower, log = {info: console.log, war
         mode = {value: ipc.displayMode(mode && mode.value, value), tUs, ttlMs: 6000};
     };
     for (const [iface, group] of groups) {
-        const cadence = group.eventOnly ? 0 : /CDS2$/.test(iface) ? 500 : /TPMS$/.test(iface) ? 10000 : 2000;
+        const cadence = group.eventOnly ? 0 : /\.(CDS2|FES)$/.test(iface) ? 500 : /TPMS$/.test(iface) ? 10000 : 2000;
         await watch(iface, '1', group.handlers, cadence, group.optional);
     }
     if (probe) {

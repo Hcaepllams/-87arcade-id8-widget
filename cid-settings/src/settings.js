@@ -113,15 +113,17 @@ function setPrimary(layout, primary) {
     layout.primary = primary;
     delete layout.hiddenPrimary;
 }
+const sportLeft = 54;
 function geometry(mode, layout) {
     const w = mode === 'sport' ? 840 : 1040, h = mode === 'sport' ? 528 : 608;
-    const left = mode === 'sport' ? 12 : 14, top = mode === 'sport' ? 72 : 94;
-    const gap = mode === 'sport' ? 10 : 14, available = w - 2 * left - gap * (layout.columns.length - 1);
-    const weights = layout.columns.map((_, i) => layout.primary === i ? 1.6 : 1);
+    const left = mode === 'sport' ? sportLeft : 14, right = mode === 'sport' ? 12 : 14, top = mode === 'sport' ? 72 : 94;
+    const gap = mode === 'sport' ? 10 : 14, available = w - left - right - gap * (layout.columns.length - 1);
+    const primaryWeight = mode === 'sport' ? 1.4 : 1.6;
+    const weights = layout.columns.map((_, i) => layout.primary === i ? primaryWeight : 1);
     const sum = weights.reduce((a, b) => a + b, 0);
     let x = left;
     return layout.columns.map((_, i) => {
-        const width = i === layout.columns.length - 1 ? w - left - x : Math.floor(available * weights[i] / sum);
+        const width = i === layout.columns.length - 1 ? w - right - x : Math.floor(available * weights[i] / sum);
         const r = { x, y: top, w: width, h: h - top - 18 };
         x += width + gap;
         return r;
@@ -284,4 +286,4 @@ function validate(raw) {
     }
     return out;
 }
-module.exports = { THEMES, OBD_INTERVAL, obdSteps, nextObdInterval, validObdInterval, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, defaults, copy, dataCard, tyreCard, geometry, capacity, color, migrate, validate, resize, setPrimary, switchCardType, setCardType };
+module.exports = { THEMES, OBD_INTERVAL, obdSteps, nextObdInterval, validObdInterval, obdModes, groups, catalog, thresholdCatalog, kinds, carplayDescription, carplayMoveHint, defaults, copy, dataCard, tyreCard, sportLeft, geometry, capacity, color, migrate, validate, resize, setPrimary, switchCardType, setCardType };

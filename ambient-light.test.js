@@ -200,6 +200,7 @@ function checkWireFormat(writes) {
         members.slice(1).forEach((member, index) => bytes.writeUInt8(payload[member.n], index + 2));
         assert.deepStrictEqual(bytes, Buffer.from([0x0f, 0xff, slots[i], 0xff, 0xff, 0xff, 0xff, 3, 3, 3]));
     }
+    console.log('ambient light: SOME/IP wire format OK');
 }
 
 async function main() {
@@ -302,6 +303,7 @@ async function main() {
     runSet();
     await tick();
     assert.deepStrictEqual(queued.writes, [], 'switching to stock cancels the queued themed write');
+    await tick(); // The cancelled write schedules the stock flush for the next turn.
     runSet();
     await tick();
     assert.deepStrictEqual(writtenSlots(queued), [3]);

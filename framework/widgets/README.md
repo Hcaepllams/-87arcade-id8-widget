@@ -94,8 +94,9 @@ Lifecycle 的 Front 实例只读订阅沿用 v2.3 的实车发现。进程首次
 ```sh
 node framework/widgets/check.js
 node framework/widgets/collector.test.js
-node vehicle-layout.test.js
-node vehicle-data.test.js
+node apps/club-dashboard/vehicle-layout.test.js
+node apps/club-dashboard/vehicle-data.test.js
+node simulator/tests/check.js
 make -C idrive-apps/native/cluster-render build/host/dcsm27_port_test
 idrive-apps/native/cluster-render/build/host/dcsm27_port_test
 ```
@@ -112,7 +113,7 @@ cluster-render.patch 基于上游 88e8554b1d81593d85f8095b4f0c38213223990d，包
 
 ## 组件驾驶状态（本地新增，尚未部署）
 
-公共 runtime 向 createData(storage) 提供按组件 ID 隔离的原子文件存储，文件位于 /var/opt/id8-widgets/state/<id>.json。storage 带当前 boot ID。manager 将采集进程收到的电源状态转发给组件的 data.powerState。
+公共 runtime 向 createData(storage) 提供按组件 ID 隔离的原子文件存储，文件位于 /var/opt/id8-widgets/state/<id>.json。storage 带当前 boot ID。manager 复用已有 Lifecycle 订阅，将电源状态转发给组件的 data.powerState，不新增每组件订阅。
 
 87 Arcade 用它保存本轮驾驶 G 值极值的凸包顶点。切换布局或同一次启动内重启组件保留极值轮廓；关机/休眠后下一次 FULL_ON_USER_ON 或 boot ID 改变开始新一轮。欢迎提示或重复 FULL 不清零。新一轮先清除旧加速度缓存，等待新信号。拖影仅保留最近 2 秒，不写入文件；只有极值轮廓扩展或驾驶状态变化时落盘。
 

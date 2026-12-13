@@ -1,7 +1,7 @@
 {
   "id": "arcade-dashboard",
   "kind": "tool",
-  "version": "0.2.16",
+  "version": "0.2.17",
   "mguHmi": [
     "ID8"
   ],
@@ -12,7 +12,7 @@
   "uninstallable": true,
   "title": "87 Arcade Cluster",
   "description": "Vehicle readings and fourteen cluster themes, including a screen calibration target.",
-  "releaseNotes": "仪表和转速桥接共用独立遥测采集进程。",
+  "releaseNotes": "G 值表增加运动显示信号回退。Sport 布局避让左侧绿灯和右侧裁切线，熄火时立即隐藏仪表图层。",
   "files": [
     {
       "path": "framework/collector.js",

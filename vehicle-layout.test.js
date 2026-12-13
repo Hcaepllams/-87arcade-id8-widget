@@ -70,6 +70,7 @@ const context = {
             return feedSocket = new TestFeed();
         } };
         if (name === './state') return { appState: () => ({ boot: 'test', load: () => null, save() {} }) };
+        if (name === './lifecycle') return require('./framework/widgets/lifecycle');
         if (name.endsWith('/cluster_render_client')) return { ClusterRender: TestClient };
         if (name.endsWith('/widget.js')) return Object.assign({}, widget, {
             createData(storage, clock) { return fixture || widget.createData(storage, clock); },
@@ -146,6 +147,8 @@ function advanceSweep() {
     }
 
     modeChanged({ statusDisplayInstrumentPackM: 1 });
+    assert.strictEqual(client.uploads.length, 0, 'mode cannot prewarm before the first power sample');
+    handlers.message({type:'power-state', state:'FULL_ON_USER_ON'});
     const coldRoad = client.uploads[0].ref;
     client.layerState(coldRoad, 'waiting');
     modeChanged({ statusDisplayInstrumentPackM: 2 });
@@ -180,6 +183,7 @@ function advanceSweep() {
         assert.deepStrictEqual([layer.opts.x, layer.opts.y, layer.opts.w, layer.opts.h], expectedLayout);
         assert.deepStrictEqual([layer.iw, layer.ih], expectedLayout.slice(2));
         assert.equal(layer.opts.fps, 30);
+        assert.strictEqual(layer.opts.remember, true);
         assert(layer.have, 'replacement receives rendered pixels');
         client.layerState(ref, 'shown');
         current = ref;
@@ -302,6 +306,7 @@ function advanceSweep() {
     modeChanged = null;
     context.module.exports.run(__dirname, 'widget1');
     for (let i = 0; i < 30 && !modeChanged; i++) await Promise.resolve();
+    handlers.message({type:'power-state', state:'FULL_ON_USER_ON'});
     modeChanged({ statusDisplayInstrumentPackM: 1 }); tick();
     assert.equal(Array.from(client.layers.values())[0].opts.target, 'widget1', 'same UI runs on a second registered target');
     async function verifyReveal(mode, name, config) {
@@ -318,6 +323,7 @@ function advanceSweep() {
         modeChanged = null;
         context.module.exports.run(__dirname, 'widget');
         for (let i = 0; i < 30 && !modeChanged; i++) await Promise.resolve();
+        handlers.message({type:'power-state', state:'FULL_ON_USER_ON'});
         if (config) handlers.message({type:'widget-settings', config});
         modeChanged({statusDisplayInstrumentPackM: sport ? 2 : 1});
         const openingCount = widget.backdropSpec(config) ? 2 : 1;
@@ -452,6 +458,7 @@ function advanceSweep() {
     assert.equal(connected.target, 'arcade87');
     assert.equal(connected.visible, false);
     assert.equal(connected.rect, null);
+    handlers.message({type:'power-state', state:'FULL_ON_USER_ON'});
     const config = defaults();
     config.modes.road.columns[0] = {type:'carplay'};
     config.modes.sport.columns[1] = {type:'carplay'};
@@ -547,6 +554,9 @@ function advanceSweep() {
     const entries=Array.from(client.layers.entries());
     const bg=entries.find(pair=>pair[1].opts.w===1376);
     const hud=entries.find(pair=>pair[1].opts.z===1);
+    assert.strictEqual(bg[1].opts.remember,true);
+    assert.strictEqual(hud[1].opts.remember,true);
+    assert.strictEqual(bg[1].opts.x,392, 'baked backdrop aligns with the Sport foreground');
     assert.deepStrictEqual([bg[1].iw,bg[1].ih,bg[1].fps || bg[1].opts.fps],[688,313,1]);
     client.layerState(hud[0],'shown');
     const uploadCount=()=>client.uploads.filter(u=>u.ref===bg[0]).length;
@@ -558,7 +568,7 @@ function advanceSweep() {
     feedSocket.state('ready',liveSlot.revision);
     const slot=widget.carplayViewport('sport',aero);
     assert.strictEqual(hud[1].image[4*(slot.y*hud[1].iw+slot.x)+3],0);
-    const texel=4*(Math.floor((liveSlot.rect.y-166)/2)*688+Math.floor((liveSlot.rect.x-392)/2))+3;
+    const texel=4*(Math.floor((liveSlot.rect.y-166)/2)*688+Math.floor((liveSlot.rect.x-bg[1].opts.x)/2))+3;
     assert.strictEqual(bg[1].image[texel],0);
     feedSocket.state('waiting',liveSlot.revision);
     assert.strictEqual(bg[1].image[texel],255);
@@ -567,6 +577,27 @@ function advanceSweep() {
     now+=2000;
     modeChanged({statusDisplayInstrumentPackM:1});
     assert.strictEqual(uploadCount(),3);
+    // The old foreground, its replacement and the backdrop all exist during this handoff.
+    assert.strictEqual(client.layers.size,3);
+    for (const [sleepStates,on] of [
+        [['GOODBYE_SCREEN','SHUTDOWN_MODE_USER_OFF','WELCOME_SCREEN'],'ENTERTAINMENT_MODE_USER_ON'],
+        [['SHUTDOWN_MODE_USER_OFF','WELCOME_SCREEN'],'FULL_ON_USER_ON'],
+        [['SLEEP_MODE_ALL_OFF'],'ENTERTAINMENT_MODE_USER_ON']
+    ]) {
+        const layerCount=client.layers.size;
+        for (const off of sleepStates) {
+            handlers.message({type:'power-state',state:off});
+            assert(Array.from(client.layers.values()).every(l=>l.opts.visible===false), off);
+            assert.strictEqual(feedSocket.layout().visible,false);
+            handlers.message({type:'power-state',state:'SIGNAL_INVALID'});
+            tick(); tick();
+            assert.strictEqual(client.layers.size,layerCount, off + ' does not create layers');
+            assert(Array.from(client.layers.values()).every(l=>l.opts.visible===false), 'ticks cannot reoffer sleeping layers');
+        }
+        handlers.message({type:'power-state',state:on});
+        assert(Array.from(client.layers.values()).some(l=>l.opts.z===0 && l.opts.visible===true), on);
+        assert(Array.from(client.layers.values()).some(l=>l.opts.z===1 && l.opts.visible===true), on);
+    }
     handlers.message({type:'widget-settings',config:defaults()});
     assert(!client.layers.has(bg[0]));
     handlers.SIGTERM();

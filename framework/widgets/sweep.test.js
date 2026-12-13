@@ -5,7 +5,7 @@ const { Canvas } = require(require('path').join(process.env.IDRIVE7_APPS, 'kit/r
 const { VehicleData } = require('../../vehicle-data');
 const { defaults } = require('../../settings');
 
-async function launch(ignitionSweep, dual, blockAfterBackground) {
+async function launch(ignitionSweep, dual, blockAfterBackground, initialPower = 'FULL_ON_USER_ON') {
     let now = 100000, wallOffset = 0, renderer, timer, sweep;
     const data = new VehicleData(() => now);
     const frames = [], uploads = [];
@@ -16,6 +16,7 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
         connect() {}
         image() { return ++nextRef; }
         drop() {}
+        set() {}
         pixels(ref, rects, pixels) {
             uploads.push({at:now, bytes:pixels.length, ref});
             if (blockAfterBackground && pixels.length === 1120*448*4) this.blocked = true;
@@ -56,6 +57,10 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
     }, module);
     module.exports.run('/widget', 'widget');
     await new Promise(setImmediate);
+    if (initialPower) {
+        message({type: 'snapshot', v: 1, fields: [], diag: [],
+            power: {value: initialPower, tUs: now * 1000}, mode: {value: 'road', tUs: now * 1000}});
+    }
     const config = defaults();
     config.ignitionSweep = ignitionSweep;
     const update = () => app.emit('message', {type: 'widget-settings', config: JSON.parse(JSON.stringify(config))});
@@ -85,7 +90,8 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
                 ({field, value, tUs: (now - age) * 1000})), diag: [], power: null,
                 mode: {value: 'road', tUs: now * 1000}});
         },
-        config, frames, update, show, elapsed, uploads, wake: () => sweep, drain: () => { renderer.blocked = false; },
+        config, frames, update, show, elapsed, uploads, layerCount: () => nextRef,
+        wake: () => sweep, drain: () => { renderer.blocked = false; },
         latest: () => frames[frames.length - 1],
         preview: () => app.emit('message', {type: 'widget-sweep'}),
         power: state => app.emit('message', {type: 'power-state', state}),
@@ -144,6 +150,20 @@ async function launch(ignitionSweep, dual, blockAfterBackground) {
     controls.power('SHUTDOWN_MODE_USER_OFF');
     controls.preview();
     assert.strictEqual(controls.frames.length, before);
+
+    for (const wake of ['ENTERTAINMENT_MODE_USER_ON', 'FULL_ON_USER_ON']) {
+        for (const firstPower of [null, 'SIGNAL_INVALID', 'WELCOME_SCREEN']) {
+            const cold = await launch(false, false, false, firstPower);
+            for (const invalid of ['SIGNAL_INVALID', '', 255]) {
+                cold.power(invalid);
+                cold.elapsed(100);
+                assert.strictEqual(cold.layerCount(), 0, String(firstPower) + ' followed by ' + invalid);
+                assert.strictEqual(cold.uploads.length, 0);
+            }
+            cold.power(wake);
+            assert.strictEqual(cold.layerCount(), 1, wake + ' creates the first layer');
+        }
+    }
 
     const ignition = await launch(true);
     ignition.elapsed(2400);

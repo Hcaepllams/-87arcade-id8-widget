@@ -1,20 +1,22 @@
 'use strict';
 const { GHistory } = require('./g-history');
 const combustionStates = ['MOTOR_STEHT', 'MOTOR_STARTET', 'MOTOR_LAEUFT', 'MOTOR_IM_AUSLAUF'];
+const gTtl = 2000;
+const sportField = 'statusSwitchDriveDynamicSport2';
 // Read-only SOME/IP fields, verified against this car's interface catalog and M Vitals scaling.
 const definitions = [
     ['de.bmw.infotainment.vehicle.CDS', 'statusEngineTemperature', 6000, [
         ['oil', 'temperatureEngineOilDrive', 1, -48, 255, -48, 170],
         ['coolant', 'temperatureEngineDrive', 1, -48, 255, -48, 160]]],
-    ['de.bmw.infotainment.vehicle.CDS2', 'statusLongitudinalAccelerationMassCenter', 2000, [
+    ['de.bmw.infotainment.vehicle.CDS2', 'statusLongitudinalAccelerationMassCenter', gTtl, [
         ['gLong', 'longitudinalAccelerationCentreOfGravity', 0.002 / 9.80665, -65 / 9.80665, 65535, -4, 4]]],
-    ['de.bmw.infotainment.vehicle.CDS2', 'statusLateralAccelerationMassCenter', 2000, [
+    ['de.bmw.infotainment.vehicle.CDS2', 'statusLateralAccelerationMassCenter', gTtl, [
         ['gLat', 'lateralAccelerationCentreOfGravity', 0.002 / 9.80665, -65 / 9.80665, 65535, -4, 4]]],
     ['de.bmw.infotainment.vehicle.TPMS', 'statusTyrePressure', 25000,
         ['FL', 'FR', 'RL', 'RR'].map(w => ['pressure' + w, 'actualValuePressureTyre' + w + 'H', 0.1, 0, 65532, 0.1, 6])],
     ['de.bmw.infotainment.vehicle.TPMS', 'statusTyreTemperature', 25000,
         ['FL', 'FR', 'RL', 'RR'].map(w => ['tyre' + w, 'actualValueTemperatureTyre' + w + 'H', 1, -40, 65535, -40, 150])],
-    ['de.bmw.infotainment.drivingexcitement.FES', 'statusSwitchDriveDynamicSport2', 6000,
+    ['de.bmw.infotainment.drivingexcitement.FES', sportField, 6000,
         [['boost', 'displayBoostPressure', 0.01, 0, 255, -0.5, 4]], { optional: true }],
     ['de.bmw.infrastructure.analytics.BasicDataSet', 'basicDataSet', 10000,
         [['gearbox', 'valueTemperatureTransmissionOil', 1, -48, 255, -40, 160],
@@ -38,7 +40,7 @@ const definitions = [
         ['range', 'range', 1, 0, 4095, 0, 4094]], { optional: true }]
 ];
 const tripFields = new Set(['statusLateralAccelerationMassCenter', 'statusLongitudinalAccelerationMassCenter',
-    'basicDataSet', 'statusEngineSpeed2']);
+    sportField, 'basicDataSet', 'statusEngineSpeed2']);
 const diagRanges = { iat: [-40, 150], oilPressure: [-0.5, 15], fuelRail: [0, 450], gearbox: [-40, 170], boost: [-1, 4] };
 const inRange = (v, min, max) => Number.isFinite(v) && v >= min && v <= max;
 const expired = (entry, now) => !!entry && now - entry.at > entry.ttl;
@@ -57,6 +59,7 @@ class VehicleData {
             this.tripAt = at;
             delete this.values.gLat;
             delete this.values.gLong;
+            delete this.values.fesG;
             delete this.values.gearbox;
             delete this.values.combustion;
             delete this.values.rpm;
@@ -74,6 +77,13 @@ class VehicleData {
         if (at < this.tripAt && tripFields.has(field)) return;
         const def = definitions.find(d => d[1] === field);
         if (!def) return;
+        if (field === sportField && payload) {
+            const {displayLateralAcceleration: lat, displayLongitudinalAcceleration: lon} = payload;
+            if (Number.isFinite(lat) && Number.isFinite(lon) && lat !== 4095 && lon !== 4095) {
+                // IC_Widget_GMeter moves right/down above 200. This widget draws positive gLat left.
+                this.values.fesG = {lat: (200 - lat) * 0.01, long: (lon - 200) * 0.01, at, ttl: gTtl};
+            }
+        }
         const options = def[4];
         for (const [key, member, factor, offset, invalid, min, max, signed16] of def[3]) {
             const memberValue = payload && payload[member];
@@ -134,6 +144,14 @@ class VehicleData {
             const stale = expired(entry, now);
             result[key] = entry && !stale ? entry.value : null;
             if (stale && key !== 'combustion') result.stale = true;
+        }
+        const fes = this.values.fesG;
+        if (fes && (result.gLat === null || result.gLong === null)) {
+            if (expired(fes, now)) result.stale = true;
+            else {
+                result.gLat = fes.lat;
+                result.gLong = fes.long;
+            }
         }
         for (const key of Object.keys(diagRanges)) {
             const entry = this.diagValues[key];

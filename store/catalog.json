@@ -4,7 +4,7 @@
     {
       "id": "arcade-dashboard",
       "kind": "tool",
-      "version": "0.2.16",
+      "version": "0.2.17",
       "mguHmi": [
         "ID8"
       ],
@@ -15,13 +15,13 @@
       "uninstallable": true,
       "title": "87 Arcade Cluster",
       "description": "Vehicle readings and fourteen cluster themes, including a screen calibration target.",
-      "releaseNotes": "仪表和转速桥接共用独立遥测采集进程。",
+      "releaseNotes": "G 值表增加运动显示信号回退。Sport 布局避让左侧绿灯和右侧裁切线，熄火时立即隐藏仪表图层。",
       "artifact": {
-        "name": "arcade-dashboard@0.2.16.tgz",
-        "size": 20472424,
-        "sha256": "1c7d5149aa7e37c31431fd88cddf5b7207d0a5d3359eef220d97210fd0c4f405",
-        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.16/arcade-dashboard-0.2.16.tgz",
-        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.16/arcade-dashboard-0.2.16.tgz"
+        "name": "arcade-dashboard@0.2.17.tgz",
+        "size": 20473622,
+        "sha256": "a190d30f9f006ccc763cda1b94a9936bfe26e971256ae2195016754225461d1b",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.17/arcade-dashboard-0.2.17.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.17/arcade-dashboard-0.2.17.tgz"
       },
       "icon": "87-arcade.png",
       "iconSize": 7503,
@@ -55,10 +55,10 @@
       "releaseNotes": "主题列表新增原厂黑金，颜色阈值页可单独关闭默认开启的提醒。",
       "artifact": {
         "name": "arcade_settings@0.2.7.tgz",
-        "size": 238327,
-        "sha256": "c3a57b7cd06e6ef9baf25401aaff70af9e802da888c7b8f76eab0cd4e189daf4",
-        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.16/arcade_settings-0.2.7.tgz",
-        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.16/arcade_settings-0.2.7.tgz"
+        "size": 238365,
+        "sha256": "04a89eb797ed7191648d2bd90c2fd51c637107a5a3b978813e3979cebeae6613",
+        "url": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.17/arcade_settings-0.2.7.tgz",
+        "downloadUrl": "https://github.com/Hcaepllams/-87arcade-id8-widget/releases/download/v0.2.17/arcade_settings-0.2.7.tgz"
       },
       "icon": "87-arcade.png",
       "iconSize": 7503,

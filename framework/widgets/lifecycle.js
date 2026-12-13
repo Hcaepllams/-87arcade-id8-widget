@@ -1,4 +1,10 @@
 'use strict';
+function powerSleeping(state) {
+    if (state === 'FULL_ON_USER_ON' || state === 'ENTERTAINMENT_MODE_USER_ON') return false;
+    if (typeof state === 'string' &&
+        (state === 'WELCOME_SCREEN' || state === 'GOODBYE_SCREEN' || /SHUTDOWN|OFF|SLEEP/i.test(state))) return true;
+}
+
 // One observer for all widgets, using the power sequence verified on the vehicle.
 function powerObserver(client, log, onState) {
     let wakePending = true, recoveryPending = false;
@@ -23,4 +29,4 @@ function powerObserver(client, log, onState) {
         }
     };
 }
-module.exports = { powerObserver };
+module.exports = { powerObserver, powerSleeping };

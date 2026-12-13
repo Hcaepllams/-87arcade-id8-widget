@@ -1,6 +1,7 @@
 'use strict';
 const fs = require('fs'), path = require('path'), zlib = require('zlib');
 const {catalog, capacity, geometry} = require('./settings');
+const {clearSportGutter} = require('./hero-scene');
 const {text, textWidth, releaseFont} = require('./font-draw');
 const {fraction, motion, sweepLevel, tintFor} = require('./cluster-draw');
 const metrics = new Map(catalog.map(m => [m.key,m]));
@@ -102,11 +103,12 @@ function skin(style) {
     }
     function build(cv,mode,config,key) {
         const stem=path.join(themes,id+'-'+mode+'-bg'), meta=require(stem+'.json');
-        const factory=key===meta.factory.key;
+        const factory=mode==='road'&&key===meta.factory.key;
         const base=zlib.inflateSync(fs.readFileSync(stem+(factory?'.factory.rgba.z':'.rgba.z')));
         if(factory) return {key,base,plan:meta.factory.plans,token:{}};
         const layer=new cv.constructor(cv.w,cv.h);
         layer.d.set(base);
+        if(mode==='sport') clearSportGutter(layer);
         const plan=compose(layer,mode,config.modes[mode],meta);
         return {key,base:layer.d,plan,token:{}};
     }
